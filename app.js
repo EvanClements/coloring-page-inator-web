@@ -950,16 +950,34 @@ async function reinferFromCache(blurR) {
 
 async function initONNX() {
     try {
-        statusEl.textContent = 'Loading TEED ONNX model...';
+        statusEl.textContent = 'Loading ONNX models...';
         logDebug('Initializing ONNX Runtime...');
         ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.3/dist/';
-        session = await ort.InferenceSession.create('./models/teed.onnx', {
+        
+        // --- Model URLs ---
+        // Update TEED to point to your hosted location (e.g., Hugging Face or S3)
+        // For now, I'll leave TEED as a placeholder relative path.
+        const TEED_URL = './models/teed.onnx'; 
+        
+        // The BiRefNet URL you provided
+        const BIREFNET_URL = 'https://huggingface.co/jiabins0303/birefnet-lite-1024-webgpu/resolve/main/onnx/model_fp16.onnx';
+
+        logDebug('Loading TEED...');
+        teedSession = await ort.InferenceSession.create(TEED_URL, {
             executionProviders: ['webgpu', 'wasm'],
             graphOptimizationLevel: 'all'
         });
-        logDebug('ONNX Session loaded successfully.');
-        logDebug(`Input Names: ${session.inputNames.join(', ')}`);
-        logDebug(`Output Names: ${session.outputNames.join(', ')}`);
+        logDebug('TEED loaded successfully.');
+
+        logDebug('Loading BiRefNet-lite...');
+        birefnetSession = await ort.InferenceSession.create(BIREFNET_URL, {
+            executionProviders: ['webgpu', 'wasm'],
+            graphOptimizationLevel: 'all'
+        });
+        logDebug('BiRefNet loaded successfully.');
+        logDebug(`BiRefNet Input Names: ${birefnetSession.inputNames.join(', ')}`);
+        logDebug(`BiRefNet Output Names: ${birefnetSession.outputNames.join(', ')}`);
+
         statusEl.textContent = 'Models ready. Select an image.';
     } catch (e) {
         console.error(e);
