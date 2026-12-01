@@ -1,10 +1,10 @@
-import { removeBackground } from 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm';
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.3/+esm';
 
 const TEED_FALLBACK = 512;   // fixed input size used if the model rejects the crop size
 const ANALYSIS_MAX = 2048;   // long edge of alpha analysis copy (iOS canvas memory)
 const LONG_EDGE = 1024;      // TEED input long edge (inference grid)
 const OUTPUT_SCALE = 2;      // preview/export rasteriser scale vs inference grid
+const BIREFNET_SIZE = 1024;  // BiRefNet input resolution
 
 // <PURE>
 // Pure helpers: typed arrays in, typed arrays out, no DOM.
@@ -107,6 +107,20 @@ function rgbaToCHW(rgba, w, h) {
         out[i] = rgba[i * 4];
         out[n + i] = rgba[i * 4 + 1];
         out[2 * n + i] = rgba[i * 4 + 2];
+    }
+    return out;
+}
+
+// Normalizes to ImageNet stats for BiRefNet
+function rgbaToCHWNormalized(rgba, w, h) {
+    const n = w * h;
+    const out = new Float32Array(3 * n);
+    const mean = [0.485, 0.456, 0.406];
+    const std = [0.229, 0.224, 0.225];
+    for (let i = 0; i < n; i++) {
+        out[i] = (rgba[i * 4] / 255 - mean[0]) / std[0];
+        out[n + i] = (rgba[i * 4 + 1] / 255 - mean[1]) / std[1];
+        out[2 * n + i] = (rgba[i * 4 + 2] / 255 - mean[2]) / std[2];
     }
     return out;
 }
@@ -380,7 +394,6 @@ function pruneJunctionSpurs(skel, w, h, maxSpurLen = 4) {
 
 // ---- skeleton -> polylines ----
 
-// NOTE: Updated to return { pts: [[x, y], ...], closed: bool } so the join step works.
 function traceSkeletonToPolylines(skel, w, h) {
     const n = w * h;
     const visited = new Uint8Array(n);
@@ -462,7 +475,6 @@ function traceSkeletonToPolylines(skel, w, h) {
         if (r.pts.length >= 3) polys.push(r);
     }
 
-    // Convert flat indices to [x, y] coordinate pairs
     return polys.map(p => ({
         pts: p.pts.map(idx => [idx % w, (idx / w) | 0]),
         closed: p.closed
@@ -586,18 +598,13 @@ function buildStrokes({ edgeNorm, softMask, w, h, detail, specks, minLen, bgKeep
     const edge = computeEdgeMask({ edgeNorm, softMask, w, h, detail, specks, bgKeep });
     let skel = skeletonize(edge, w, h);
     
-    // Spur pruning is disabled intentionally to prevent breaking lines at junctions.
-    // skel = pruneJunctionSpurs(skel, w, h, 4);
-    
     let rawPolys = traceSkeletonToPolylines(skel, w, h);
-    
-    // Join polylines that meet at junctions to form continuous strokes
     rawPolys = joinPolylines(rawPolys);
 
     const strokes = [];
 
     for (const r of rawPolys) {
-        const pts = r.pts; // Now correctly formatted as [[x, y], ...]
+        const pts = r.pts;
         if (pts.length < 2) continue;
         
         if (polylineLength(pts) < minLen) continue;
@@ -645,7 +652,8 @@ const fgCtx = fgCanvas.getContext('2d');
 const outCtx = outCanvas.getContext('2d');
 
 let uploadedImageBlob = null;
-let session = null;
+let teedSession = null;
+let birefnetSession = null;
 let cache = null;
 let generation = 0;
 let pending = 0;
@@ -709,7 +717,7 @@ function refreshControls() {
     const ready = !!cache && !busy;
     for (const el of tunableEls) el.disabled = !ready;
     bgKeepEl.disabled = !ready || !useBgEl.checked;
-    processBtn.disabled = busy || !uploadedImageBlob || !session;
+    processBtn.disabled = busy || !uploadedImageBlob || !teedSession || !birefnetSession;
     downloadBtn.disabled = busy || !cache;
     downloadA4Btn.disabled = busy || !cache;
     progressContainer.classList.toggle('hidden', !busy);
@@ -805,12 +813,12 @@ function renderFromCache() {
 async function runTeed(rgba, w, h) {
     const tensor = new ort.Tensor('float32', rgbaToCHW(rgba, w, h), [1, 3, h, w]);
     const feeds = {};
-    feeds[session.inputNames[0]] = tensor;
-    const results = await session.run(feeds);
-    const out = results[session.outputNames[0]];
+    feeds[teedSession.inputNames[0]] = tensor;
+    const results = await teedSession.run(feeds);
+    const out = results[teedSession.outputNames[0]];
     const dims = out.dims;
     const oh = dims[dims.length - 2], ow = dims[dims.length - 1];
-    logDebug(`Inference OK at ${w}x${h}. Output type: ${out.type}, dims [${dims.join(', ')}]`);
+    logDebug(`TEED Inference OK at ${w}x${h}. Output type: ${out.type}, dims [${dims.join(', ')}]`);
     const norm = minMaxNormalize(out.data);
     if (norm.length !== oh * ow) {
         throw new Error(`unexpected output size ${norm.length} for dims [${dims.join(', ')}]`);
@@ -835,13 +843,43 @@ async function inferEdges(rgba, W, H, blurR) {
     return bilinearResample(r.norm, r.w, r.h, W, H);
 }
 
+async function runBiRefNet(rgba, W, H) {
+    // Resize the full crop to 1024x1024 for BiRefNet
+    const resized = stretchRGBA(rgba, W, H, BIREFNET_SIZE, BIREFNET_SIZE);
+    const tensor = new ort.Tensor('float32', rgbaToCHWNormalized(resized, BIREFNET_SIZE, BIREFNET_SIZE), [1, 3, BIREFNET_SIZE, BIREFNET_SIZE]);
+    const feeds = {};
+    feeds[birefnetSession.inputNames[0]] = tensor;
+    
+    const results = await birefnetSession.run(feeds);
+    const out = results[birefnetSession.outputNames[0]];
+    
+    logDebug(`BiRefNet Inference OK. Output dims [${out.dims.join(', ')}]`);
+    
+    // BiRefNet outputs [1, 1, 1024, 1024], normalized 0-1
+    const maskRaw = out.data;
+    const mask = new Float32Array(BIREFNET_SIZE * BIREFNET_SIZE);
+    for (let i = 0; i < mask.length; i++) {
+        mask[i] = Math.max(0, Math.min(1, maskRaw[i]));
+    }
+
+    // Resize mask back to our W x H grid
+    const maskResampled = bilinearResample(mask, BIREFNET_SIZE, BIREFNET_SIZE, W, H);
+    
+    // Convert to Uint8Array for compatibility with buildSoftMask
+    const alphaFull = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) {
+        alphaFull[i] = Math.round(maskResampled[i] * 255);
+    }
+    return alphaFull;
+}
+
 async function runPipeline(useBG, reason) {
     const file = uploadedImageBlob;
     const myGen = generation;
-    if (!file || !session) return;
+    if (!file || !teedSession) return;
     const blurR = Number(smoothEl.value);
     const resources = [];
-    let fgBmp = null, origBmp = null;
+    let origBmp = null;
     try {
         setProgress(0);
         logDebug(`--- ${reason}: background suppression ${useBG ? 'ON' : 'OFF'}, texture blur ${blurR}px ---`);
@@ -866,35 +904,29 @@ async function runPipeline(useBG, reason) {
         let fgAlphaFull = null;
         let hasBg = false;
         if (useBG) {
-            statusEl.textContent = 'Detecting subject mask...';
-            logDebug('Starting background segmentation...');
-            const fgBlob = await removeBackground(file, {
-                progress: (key, current, total) => {
-                    if (total) setProgress((current / total) * 70);
-                }
-            });
-            logDebug('Background segmentation complete.');
-            fgBmp = await createImageBitmap(fgBlob);
-
-            fgCanvas.width = fgBmp.width;
-            fgCanvas.height = fgBmp.height;
+            statusEl.textContent = 'Detecting subject mask (BiRefNet)...';
+            logDebug('Starting BiRefNet segmentation...');
+            fgAlphaFull = await runBiRefNet(imgRGBA, W, H);
+            
+            // Draw a quick preview of the mask
+            const previewCanvas = makeCanvas(W, H);
+            const pctx = previewCanvas.getContext('2d');
+            const previewImg = pctx.createImageData(W, H);
+            for (let i = 0; i < W * H; i++) {
+                previewImg.data[i * 4] = 255;
+                previewImg.data[i * 4 + 1] = 255;
+                previewImg.data[i * 4 + 2] = 255;
+                previewImg.data[i * 4 + 3] = fgAlphaFull[i];
+            }
+            pctx.putImageData(previewImg, 0, 0);
+            fgCanvas.width = W;
+            fgCanvas.height = H;
             fgCtx.fillStyle = '#ffffff';
-            fgCtx.fillRect(0, 0, fgBmp.width, fgBmp.height);
-            fgCtx.drawImage(fgBmp, 0, 0);
+            fgCtx.fillRect(0, 0, W, H);
+            fgCtx.drawImage(previewCanvas, 0, 0);
             fgCanvas.classList.remove('hidden');
+            releaseCanvas(previewCanvas);
 
-            const ac = makeCanvas(W, H);
-            resources.push(ac);
-            const actx = ac.getContext('2d');
-            actx.imageSmoothingEnabled = true;
-            actx.imageSmoothingQuality = 'high';
-            actx.drawImage(fgBmp, 0, 0, fgBmp.width, fgBmp.height, 0, 0, W, H);
-            fgBmp.close();
-            fgBmp = null;
-
-            const ad = actx.getImageData(0, 0, W, H).data;
-            fgAlphaFull = new Uint8Array(W * H);
-            for (let i = 0; i < W * H; i++) fgAlphaFull[i] = ad[i * 4 + 3];
             hasBg = true;
             setProgress(70);
         }
@@ -919,7 +951,6 @@ async function runPipeline(useBG, reason) {
         logDebug(`Pipeline Error: ${err.message}`);
         statusEl.textContent = 'Error: ' + err.message;
     } finally {
-        if (fgBmp) fgBmp.close();
         if (origBmp) origBmp.close();
         resources.forEach(releaseCanvas);
         refreshControls();
@@ -929,7 +960,7 @@ async function runPipeline(useBG, reason) {
 async function reinferFromCache(blurR) {
     const c = cache;
     const myGen = generation;
-    if (!c || !session) return;
+    if (!c || !teedSession) return;
     try {
         statusEl.textContent = 'Re-running TEED with texture smoothing...';
         setProgress(10);
@@ -954,12 +985,7 @@ async function initONNX() {
         logDebug('Initializing ONNX Runtime...');
         ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.3/dist/';
         
-        // --- Model URLs ---
-        // Update TEED to point to your hosted location (e.g., Hugging Face or S3)
-        // For now, I'll leave TEED as a placeholder relative path.
         const TEED_URL = './models/teed.onnx'; 
-        
-        // The BiRefNet URL you provided
         const BIREFNET_URL = 'https://huggingface.co/jiabins0303/birefnet-lite-1024-webgpu/resolve/main/onnx/model_fp16.onnx';
 
         logDebug('Loading TEED...');
@@ -1000,7 +1026,7 @@ fileInput.addEventListener('change', (e) => {
 });
 
 processBtn.addEventListener('click', () => {
-    if (!uploadedImageBlob || !session) return;
+    if (!uploadedImageBlob || !teedSession || !birefnetSession) return;
     debugLog.value = '';
     enqueue(() => runPipeline(useBgEl.checked, 'Generate'));
 });
