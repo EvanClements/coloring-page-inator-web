@@ -19,7 +19,7 @@ import { buildFlatLineMap } from './stage4-flat.js';
 import { configureOrt, providerList, describeOrt } from './ort-env.js';
 import { getSegmenter, modelUrl } from './segmenters.js';
 import { loadModelBytes, openModelCache, verifyModelBytes } from './model-store.js';
-import { areaAveragePreview, fitPreviewSize } from './stage6-export.js';
+import { areaAveragePreview, fitPreviewSize, encodePng1Bit } from './stage6-export.js';
 import { DIAGNOSTICS, PRINT } from './constants.js';
 import { IN, OUT, ProtocolError, validateInbound } from './protocol.js';
 
@@ -286,6 +286,33 @@ export function createRuntime(scope, deps = {}) {
                 loaded: bytes.length,
                 total: row.bytes,
             });
+        },
+
+        async [IN.EXPORT]() {
+            if (!state.print) throw new Error('nothing to export yet; render a route first');
+            const { finalBinary, layout } = state.print;
+
+            progress('export', 10);
+            const stop = log.timer('export', 'png');
+            const bytes = await encodePng1Bit({
+                binary: finalBinary,
+                width: layout.pageW,
+                height: layout.pageH,
+            });
+            stop({ bytes: bytes.length });
+
+            progress('export', 100);
+            // Transfer the buffer: a 1 MB PNG copied across the boundary for no
+            // reason is the kind of thing that only shows up on a phone.
+            emit(
+                {
+                    type: OUT.EXPORT,
+                    bytes,
+                    width: layout.pageW,
+                    height: layout.pageH,
+                },
+                [bytes.buffer]
+            );
         },
 
         async [IN.DIAGNOSTICS]() {

@@ -92,6 +92,7 @@ Main → Worker:
 | `render` | `{ route, density, thickness, paper, orientation, previewW?, previewH? }` | Stages 3–6 for the selected route, or Stage 5–6 only if the line map is already computed. `previewW`/`previewH` are the canvas's device-pixel size, supplied only by the main thread, and must be given together |
 | `download-model` | `{ id }` | Fetch + cache the model, reporting progress |
 | `diagnostics` | — | Return the log ring buffer |
+| `export` | — | Encode the last render as a PNG and return its bytes |
 | `compare` | `{ models[], settings }` | **Dev harness only** (§12) |
 
 Worker → Main:
@@ -103,6 +104,7 @@ Worker → Main:
 | `backend` | `{ provider: 'webgpu' \| 'wasm', f16: boolean }` |
 | `model-status` | `{ id, state: 'absent' \| 'downloading' \| 'ready' \| 'error', loaded, total }` |
 | `result` | `{ route, previewBitmap, meta }` — `previewBitmap` transferred |
+| `export` | `{ bytes, width, height }` — `bytes` transferred |
 | `error` | `{ stage, message, stack }` |
 
 ### 3.1 Stage 1 — Ingest, flatten alpha, downscale

@@ -11,10 +11,11 @@
 <meta name="apple-mobile-web-app-title" content="Coloring">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
 
-<!-- Function over form (SPEC §11): system font, one column, no framework,
-     no animation beyond the progress bar. -->
+<!-- Function over form (SPEC §11): system font, one column, 44 px targets, no
+     framework, no animation beyond the progress bar. -->
 <style>
     :root { color-scheme: light; }
+    * { box-sizing: border-box; }
     body {
         font-family: system-ui, -apple-system, sans-serif;
         margin: 0 auto;
@@ -26,12 +27,17 @@
     h2 { font-size: .95rem; margin: 1.5rem 0 .5rem; color: #333; }
     .note { font-size: .8rem; color: #666; margin: .25rem 0 1rem; }
     .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-    button, input[type=file] { font: inherit; }
-    button {
-        min-height: 44px; padding: .6rem 1rem;
+    button, input, select { font: inherit; }
+    button, select {
+        min-height: 44px; padding: .5rem .9rem;
         border: 1px solid #bbb; border-radius: .5rem; background: #fff;
     }
     button:disabled { opacity: .45; }
+    button[aria-pressed="true"] { background: #1a4d8f; color: #fff; border-color: #1a4d8f; }
+    .seg { display: inline-flex; gap: .25rem; }
+    label.slider { display: block; margin: .75rem 0; font-size: .95rem; }
+    label.slider .val { font-family: ui-monospace, monospace; color: #333; }
+    input[type=range] { width: 100%; height: 44px; margin: 0; }
     #status { font-weight: 600; margin: .75rem 0; min-height: 1.4em; }
     #backend { font: 600 .85rem ui-monospace, monospace; padding: .2rem .5rem;
                border-radius: .3rem; background: #eee; }
@@ -39,12 +45,13 @@
     #backend.wasm { background: #ffe9c7; }
     progress { width: 100%; height: 12px; }
     canvas { display: block; width: 100%; height: auto; margin: .75rem 0;
-             border: 1px solid #ddd; background: #fff; }
+             border: 1px solid #ddd; background: #fff; touch-action: pan-x pan-y pinch-zoom; }
     #log { font: .75rem/1.4 ui-monospace, monospace; white-space: pre-wrap;
            word-break: break-word; background: #f6f6f6; border: 1px solid #ddd;
            border-radius: .4rem; padding: .5rem; height: 12rem; overflow: auto; }
     .warn { color: #8a5a00; } .error { color: #b00020; }
     .dim { color: #777; }
+    [hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -63,12 +70,43 @@
 <p id="status">Choose an image to begin.</p>
 <div class="row"><progress id="progress" max="100" value="0" hidden></progress></div>
 
+<h2>Route</h2>
+<div class="row">
+    <div class="seg" role="group" aria-label="Rendering route">
+        <button id="routeFlat" aria-pressed="true">Flat</button>
+        <button id="routePhoto" aria-pressed="false">Photo</button>
+    </div>
+    <span id="routeNote" class="note"></span>
+</div>
+
+<div class="row" id="modelRow" hidden>
+    <button id="downloadModel">Download model</button>
+    <span id="modelNote" class="note"></span>
+</div>
+
+<h2>Output</h2>
+<label class="slider">Line density <span class="val" id="densityVal">4%</span>
+    <input type="range" id="density" min="1" max="15" step="0.5" value="4">
+</label>
+<label class="slider">Line width <span class="val" id="thicknessVal">5 px</span>
+    <input type="range" id="thickness" min="3" max="8" step="1" value="5">
+</label>
+<div class="row">
+    <label>Paper
+        <select id="paper">
+            <option value="letter">US Letter</option>
+            <option value="a4">A4</option>
+        </select>
+    </label>
+    <span id="orientationNote" class="note"></span>
+</div>
+
 <h2>Preview</h2>
 <canvas id="preview" width="1" height="1" hidden></canvas>
 <p class="note" id="previewNote">Nothing rendered yet.</p>
 
 <div class="row">
-    <button id="save" disabled title="Arrives with the flat route">Save / Share</button>
+    <button id="save" disabled>Save / Share</button>
     <button id="diagnostics">Copy diagnostics</button>
     <span id="backend">probing…</span>
 </div>

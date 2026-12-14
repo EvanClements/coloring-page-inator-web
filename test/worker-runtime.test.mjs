@@ -497,3 +497,44 @@ test('ingest computes the flat line map', async () => {
 
     rt.dispose();
 });
+
+test('export refuses when nothing has been rendered', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope);
+
+    await rt.dispatch({ type: IN.EXPORT });
+
+    const errors = byType(OUT.ERROR);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /nothing to export yet/);
+
+    rt.dispose();
+});
+
+test('export returns a real PNG after a render', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope, { platform: fakePlatform() });
+
+    const sw = 24;
+    const sh = 32;
+    const data = new Float32Array(sw * sh).fill(255);
+    for (let x = 2; x < sw - 2; x++) data[16 * sw + x] = 0;
+    rt.state.lineMaps.flat = { data, w: sw, h: sh };
+
+    await rt.dispatch({ type: IN.RENDER, route: 'flat', density: 0.006, thickness: 5 });
+    await rt.dispatch({ type: IN.EXPORT });
+
+    const exported = byType(OUT.EXPORT)[0];
+    assert.ok(exported, 'an export message should be emitted');
+    assert.ok(exported.bytes instanceof Uint8Array);
+    assert.deepEqual(
+        Array.from(exported.bytes.subarray(0, 8)),
+        [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+        'PNG signature'
+    );
+    assert.equal(exported.width, 2550);
+    assert.equal(exported.height, 3300);
+    assert.deepEqual(byType(OUT.ERROR), []);
+
+    rt.dispose();
+});

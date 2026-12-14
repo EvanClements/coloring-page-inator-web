@@ -17,6 +17,7 @@ test('protocol vocabulary matches the spec', () => {
         'compare',
         'diagnostics',
         'download-model',
+        'export',
         'ingest',
         'init',
         'render',
@@ -24,6 +25,7 @@ test('protocol vocabulary matches the spec', () => {
     assert.deepEqual(Object.values(OUT).sort(), [
         'backend',
         'error',
+        'export',
         'log',
         'model-status',
         'progress',
@@ -155,4 +157,9 @@ test('render accepts an optional preview size, but only as a pair', () => {
         () => validateInbound({ type: 'render', previewW: 0, previewH: 600 }),
         /previewW must be >= 1/
     );
+});
+
+test('export is a recognised, payload-free message', () => {
+    assert.deepEqual(validateInbound({ type: 'export' }), { type: 'export' });
+    assert.ok(Object.values(OUT).includes('export'), 'the reply type must exist too');
 });

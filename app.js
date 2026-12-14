@@ -1,14 +1,14 @@
 /**
- * App shell.
+ * App shell: controls, state machine, diagnostics.
  *
- * Deliberately minimal (SPEC §11): function over form. It wires the Worker,
- * surfaces diagnostics, and registers the service worker. Route controls and
- * the density/thickness sliders arrive with the stages that can honour them.
+ * This module owns every DOM access; the pipeline modules stay pure (SPEC §2.5).
  *
- * This module owns every DOM access. The pipeline modules stay pure.
+ * State the UI must be able to show (SPEC §11.2):
+ *   idle · decoding · rendering-flat · model-required · model-downloading ·
+ *   rendering-photo · slow-backend · done · error
  */
 import { createLog, mergeLogs, formatEntry, envSnapshot } from './pipeline/diagnostics.js';
-import { requestPersistence, storageEstimate, describeStorage } from './pipeline/storage.js';
+import { requestPersistence, storageEstimate, describeStorage, formatBytes } from './pipeline/storage.js';
 
 const el = {
     file: document.getElementById('file'),
@@ -20,17 +20,46 @@ const el = {
     diagnostics: document.getElementById('diagnostics'),
     backend: document.getElementById('backend'),
     log: document.getElementById('log'),
+    routeFlat: document.getElementById('routeFlat'),
+    routePhoto: document.getElementById('routePhoto'),
+    routeNote: document.getElementById('routeNote'),
+    modelRow: document.getElementById('modelRow'),
+    downloadModel: document.getElementById('downloadModel'),
+    modelNote: document.getElementById('modelNote'),
+    density: document.getElementById('density'),
+    densityVal: document.getElementById('densityVal'),
+    thickness: document.getElementById('thickness'),
+    thicknessVal: document.getElementById('thicknessVal'),
+    paper: document.getElementById('paper'),
+    orientationNote: document.getElementById('orientationNote'),
 };
 
-const local = createLog({ capacity: 512 });
+/** Per-route defaults, in percent of ink coverage (SPEC §7.2). */
+const ROUTE_DEFAULTS = {
+    flat: { density: 4, label: 'Flat: colour regions as outlines. No model, instant.' },
+    photo: { density: 7, label: 'Photo: subject mask, then edge drawing. Needs the model.' },
+};
 
-/** Worker log lines, mirrored here so one copy button exports both sides. */
+const MODEL_ID = 'ormbg-uint8';
+// Mirrors pipeline/segmenters.js; only used for pre-download copy.
+const MODEL_BYTES = 44315205;
+
+const local = createLog({ capacity: 512 });
 let workerEntries = [];
 const WORKER_LOG_CAP = 512;
 
 let worker = null;
-let initialized = false;
 let persistenceAsked = false;
+let state = {
+    route: 'flat',
+    hasIngest: false,
+    modelReady: false,
+    busy: false,
+    lastResult: null,
+};
+
+let renderTimer = null;
+let pendingExport = null;
 
 // ---------------------------------------------------------------- rendering
 
@@ -39,9 +68,12 @@ function appendLog(text, cls = '') {
     if (cls) line.className = cls;
     line.textContent = text;
     el.log.appendChild(line);
-    // Keep the DOM bounded: the ring buffer is the record, this is the view.
     while (el.log.childElementCount > WORKER_LOG_CAP) el.log.firstElementChild.remove();
     el.log.scrollTop = el.log.scrollHeight;
+}
+
+function levelClass(level) {
+    return level === 'error' ? 'error' : level === 'warn' ? 'warn' : level === 'debug' ? 'dim' : '';
 }
 
 function setStatus(text) {
@@ -51,13 +83,85 @@ function setStatus(text) {
 function setProgress(pct) {
     if (pct === null) {
         el.progress.hidden = true;
+        el.progress.value = 0;
         return;
     }
     el.progress.hidden = false;
     el.progress.value = Math.max(0, Math.min(100, pct));
 }
 
+function syncControls() {
+    const { route, hasIngest, modelReady, busy } = state;
+    el.routeFlat.setAttribute('aria-pressed', String(route === 'flat'));
+    el.routePhoto.setAttribute('aria-pressed', String(route === 'photo'));
+    el.routeNote.textContent = ROUTE_DEFAULTS[route].label;
+
+    const needsModel = route === 'photo' && !modelReady;
+    el.modelRow.hidden = !needsModel;
+    el.modelNote.textContent = needsModel ? `${formatBytes(MODEL_BYTES)} — one-time download` : '';
+
+    const ready = hasIngest && !busy && !needsModel;
+    for (const node of [el.density, el.thickness, el.paper, el.routeFlat, el.routePhoto]) {
+        node.disabled = busy;
+    }
+    el.density.disabled = busy || !hasIngest;
+    el.thickness.disabled = busy || !hasIngest;
+    el.paper.disabled = busy || !hasIngest;
+    el.save.disabled = !state.lastResult || busy;
+}
+
+function setState(next, detail = '') {
+    state.busy = next === 'decoding' || next === 'rendering-flat' || next === 'rendering-photo' || next === 'model-downloading';
+    syncControls();
+
+    const messages = {
+        idle: 'Choose an image to begin.',
+        decoding: 'Reading image…',
+        'rendering-flat': 'Rendering (flat)…',
+        'rendering-photo': 'Rendering (photo)…',
+        'model-required': 'Photo mode needs the model. Download it once; it is cached after that.',
+        'model-downloading': `Downloading model… ${detail}`,
+        'slow-backend': 'No WebGPU here — this will be slow.',
+        done: 'Rendered.',
+        error: `Error: ${detail}`,
+    };
+    setStatus(messages[next] ?? next);
+}
+
 // ------------------------------------------------------------------ worker
+
+function requestRender() {
+    if (!state.hasIngest) return;
+    if (state.route === 'photo' && !state.modelReady) {
+        setState('model-required');
+        return;
+    }
+
+    const dpr = window.devicePixelRatio || 1;
+    const boxW = Math.round(Math.min(window.innerWidth, 900) * dpr);
+    const boxH = Math.round(Math.max(320, window.innerHeight * 0.8) * dpr);
+
+    setState(state.route === 'photo' ? 'rendering-photo' : 'rendering-flat');
+    worker.postMessage({
+        type: 'render',
+        route: state.route,
+        paper: el.paper.value,
+        density: Number(el.density.value) / 100,
+        thickness: Number(el.thickness.value),
+        previewW: boxW,
+        previewH: boxH,
+    });
+}
+
+function scheduleRender() {
+    if (renderTimer) clearTimeout(renderTimer);
+    // Sliders fire continuously; Stage 5 on an 8.4 M-pixel page is ~0.5 s, so
+    // coalesce rather than queue a render per input event.
+    renderTimer = setTimeout(() => {
+        renderTimer = null;
+        requestRender();
+    }, 150);
+}
 
 function handleWorkerMessage(event) {
     const msg = event.data;
@@ -66,11 +170,15 @@ function handleWorkerMessage(event) {
         case 'backend':
             el.backend.textContent = `${msg.provider}${msg.f16 ? ' + f16' : ''}`;
             el.backend.className = msg.provider;
+            if (msg.provider === 'wasm') local.warn('backend', 'running on WASM');
             break;
 
         case 'progress':
+            if (msg.stage === 'export') {
+                setProgress(msg.pct);
+                break;
+            }
             setProgress(msg.pct);
-            setStatus(`${msg.stage}… ${msg.pct}%`);
             if (msg.stage === 'ingest' && msg.pct >= 100) {
                 setProgress(null);
                 requestRender();
@@ -81,9 +189,7 @@ function handleWorkerMessage(event) {
             if (msg.batch) {
                 workerEntries = msg.entries ?? [];
                 el.log.replaceChildren();
-                for (const entry of workerEntries) {
-                    appendLog(formatEntry(entry), levelClass(entry.level));
-                }
+                for (const entry of workerEntries) appendLog(formatEntry(entry), levelClass(entry.level));
             } else {
                 const entry = { ...msg };
                 delete entry.type;
@@ -94,16 +200,29 @@ function handleWorkerMessage(event) {
             break;
 
         case 'model-status':
-            appendLog(`${msg.state}${msg.total ? ` ${describeStorage(null, msg)}` : ''}`);
+            handleModelStatus(msg);
             break;
 
         case 'result':
             showResult(msg);
             break;
 
+        case 'export':
+            if (pendingExport) {
+                const { resolve } = pendingExport;
+                pendingExport = null;
+                resolve(msg);
+            }
+            break;
+
         case 'error':
             appendLog(`ERROR [${msg.stage}] ${msg.message}`, 'error');
-            setStatus(`Error: ${msg.message}`);
+            if (pendingExport) {
+                const { reject } = pendingExport;
+                pendingExport = null;
+                reject(new Error(msg.message));
+            }
+            setState('error', msg.message);
             setProgress(null);
             break;
 
@@ -112,24 +231,26 @@ function handleWorkerMessage(event) {
     }
 }
 
-function levelClass(level) {
-    return level === 'error' ? 'error' : level === 'warn' ? 'warn' : level === 'debug' ? 'dim' : '';
-}
-
-/**
- * Ask for a render of the selected route at the preview canvas's device-pixel
- * box. The worker fits the page aspect inside that box, so the canvas is never
- * squashed.
- */
-function requestRender(route = 'flat') {
-    const dpr = window.devicePixelRatio || 1;
-    const boxW = Math.round(Math.min(window.innerWidth, 900) * dpr);
-    const boxH = Math.round(Math.max(320, window.innerHeight * 0.8) * dpr);
-    worker.postMessage({ type: 'render', route, previewW: boxW, previewH: boxH });
+function handleModelStatus(msg) {
+    if (msg.state === 'downloading') {
+        const pct = msg.total ? Math.round((msg.loaded / msg.total) * 100) : 0;
+        el.downloadModel.textContent = `Downloading… ${pct}%`;
+        setState('model-downloading', describeStorage(null, msg));
+    } else if (msg.state === 'ready') {
+        state.modelReady = true;
+        el.downloadModel.textContent = 'Model ready';
+        setState('done');
+        requestRender();
+    } else if (msg.state === 'error') {
+        el.downloadModel.textContent = 'Download failed — retry';
+        setState('error', 'model download failed');
+    }
+    syncControls();
 }
 
 function showResult(msg) {
     const meta = msg.meta ?? {};
+    state.lastResult = meta;
 
     if (msg.previewBitmap) {
         const bmp = msg.previewBitmap;
@@ -139,29 +260,89 @@ function showResult(msg) {
         el.preview.hidden = false;
         bmp.close?.();
         el.previewNote.textContent =
-            `${meta.page?.w}×${meta.page?.h} ${meta.paper ?? ''} ${meta.orientation ?? ''} ` +
-            `· ink ${(meta.coverage * 100).toFixed(1)}%`;
-        setStatus('Rendered.');
+            `${meta.page?.w}×${meta.page?.h} ${meta.paper ?? ''} ${meta.orientation ?? ''}` +
+            ` · ink ${(meta.coverage * 100).toFixed(1)}%`;
+        el.orientationNote.textContent = meta.orientation
+            ? `${meta.orientation} (follows the source aspect)`
+            : '';
+        setState('done');
     } else if (meta.stub) {
         el.previewNote.textContent = `No preview yet: ${meta.reason ?? 'stage not implemented'}.`;
-        setStatus('Ingest complete; rendering arrives with the flat route.');
+        setState('done');
     } else {
         el.previewNote.textContent = 'Preview pending.';
     }
 
     setProgress(null);
+    syncControls();
 }
 
-function boot() {
-    worker = new Worker('./worker.js', { type: 'module' });
-    worker.onmessage = handleWorkerMessage;
-    worker.onerror = (event) => {
-        appendLog(`worker failed: ${event.message}`, 'error');
-        setStatus('Worker failed to start.');
-    };
-    worker.postMessage({ type: 'init' });
-    initialized = true;
-    local.info('lifecycle', 'worker booted');
+// ------------------------------------------------------------ model + boot
+
+function requestModelDownload() {
+    el.downloadModel.disabled = true;
+    setState('model-downloading', 'starting…');
+    worker.postMessage({ type: 'download-model', id: MODEL_ID });
+}
+
+function toggleRoute(route) {
+    if (state.route === route) return;
+    state.route = route;
+    // Give the new route its own density default: flat ink is region boundaries
+    // and occupies far less of the page than photo line work.
+    el.density.value = String(ROUTE_DEFAULTS[route].density);
+    syncLabels();
+    if (route === 'photo' && !state.modelReady) {
+        setState('model-required');
+        syncControls();
+        return;
+    }
+    requestRender();
+}
+
+// ------------------------------------------------------------- export/share
+
+function requestExport() {
+    return new Promise((resolve, reject) => {
+        pendingExport = { resolve, reject };
+        worker.postMessage({ type: 'export' });
+    });
+}
+
+async function onSave() {
+    if (!state.lastResult) return;
+    try {
+        setStatus('Preparing PNG…');
+        const msg = await requestExport();
+        const blob = new Blob([msg.bytes], { type: 'image/png' });
+        const name = `coloring-page-${msg.width}x${msg.height}.png`;
+        const file = new File([blob], name, { type: 'image/png' });
+
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            try {
+                await navigator.share({ files: [file], title: 'Coloring page' });
+                setState('done');
+            } catch (err) {
+                if (err?.name === 'AbortError') {
+                    setStatus('Share cancelled.');
+                    return;
+                }
+                throw err;
+            }
+        } else {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+            setState('done');
+        }
+    } catch (err) {
+        setState('error', err?.message ?? String(err));
+    }
 }
 
 // ------------------------------------------------------------------- input
@@ -171,8 +352,6 @@ async function onFileChosen(file) {
 
     if (!persistenceAsked) {
         persistenceAsked = true;
-        // Must be reached from a user gesture in some browsers, which is why
-        // this lives here rather than at startup.
         const persisted = await requestPersistence(navigator.storage);
         const estimate = await storageEstimate(navigator.storage);
         local.info('lifecycle', `storage persist=${persisted} ${describeStorage(estimate)}`);
@@ -180,11 +359,15 @@ async function onFileChosen(file) {
 
     el.preview.hidden = true;
     el.previewNote.textContent = 'Ingesting…';
-    setStatus('Reading image…');
+    el.orientationNote.textContent = '';
+    state.hasIngest = false;
+    state.lastResult = null;
+    setState('decoding');
     setProgress(0);
-    appendLog(`ingest ${file.name} (${(file.size / 1e6).toFixed(2)} MB)`, 'dim');
 
+    appendLog(`ingest ${file.name} (${(file.size / 1e6).toFixed(2)} MB)`, 'dim');
     worker.postMessage({ type: 'ingest', blob: file });
+    state.hasIngest = true;
 }
 
 // ------------------------------------------------------------ diagnostics
@@ -196,6 +379,8 @@ async function copyDiagnostics() {
         'coloring-page-inator-web — diagnostics',
         `generated: ${new Date().toISOString()}`,
         ...Object.entries(env).map(([k, v]) => `${k}: ${v === undefined ? '-' : String(v)}`),
+        `route: ${state.route} paper: ${el.paper.value} density: ${el.density.value}% thickness: ${el.thickness.value}`,
+        `modelReady: ${state.modelReady}`,
         `entries: ${merged.length}`,
         '',
         ...merged.map(formatEntry),
@@ -206,7 +391,6 @@ async function copyDiagnostics() {
         await navigator.clipboard.writeText(text);
         setStatus('Diagnostics copied.');
     } catch {
-        // Clipboard can be denied; fall back to a selectable panel.
         el.log.replaceChildren();
         for (const line of text.split('\n')) appendLog(line);
         setStatus('Clipboard blocked — diagnostics shown in the log.');
@@ -221,16 +405,51 @@ async function registerServiceWorker() {
         const registration = await navigator.serviceWorker.register('./sw.js', { scope: './' });
         local.info('lifecycle', `service worker registered (${registration.scope})`);
     } catch (err) {
-        // Expected before sw.js is generated, or on an insecure origin.
         local.warn('lifecycle', `service worker not registered: ${err?.message ?? err}`);
     }
 }
 
-// ------------------------------------------------------------------- start
+// ------------------------------------------------------------------- wiring
+
+function syncLabels() {
+    el.densityVal.textContent = `${Number(el.density.value).toFixed(1).replace(/\.0$/, '')}%`;
+    el.thicknessVal.textContent = `${el.thickness.value} px`;
+}
+
+function boot() {
+    worker = new Worker('./worker.js', { type: 'module' });
+    worker.onmessage = handleWorkerMessage;
+    worker.onerror = (event) => {
+        appendLog(`worker failed: ${event.message}`, 'error');
+        setState('error', 'worker failed to start');
+    };
+    worker.postMessage({ type: 'init' });
+    local.info('lifecycle', 'worker booted');
+}
 
 el.file.addEventListener('change', () => onFileChosen(el.file.files?.[0]));
 el.diagnostics.addEventListener('click', copyDiagnostics);
+el.save.addEventListener('click', onSave);
+el.routeFlat.addEventListener('click', () => toggleRoute('flat'));
+el.routePhoto.addEventListener('click', () => toggleRoute('photo'));
+el.downloadModel.addEventListener('click', () => {
+    el.downloadModel.disabled = false;
+    requestModelDownload();
+});
+el.paper.addEventListener('change', scheduleRender);
+el.density.addEventListener('input', () => {
+    syncLabels();
+    scheduleRender();
+});
+el.thickness.addEventListener('input', () => {
+    syncLabels();
+    scheduleRender();
+});
 
-setStatus('Starting worker…');
+el.density.value = String(ROUTE_DEFAULTS.flat.density);
+syncLabels();
+syncControls();
+setState('idle');
+
 boot();
 void registerServiceWorker();

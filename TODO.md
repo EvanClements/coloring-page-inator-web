@@ -69,9 +69,9 @@ Closing an item means `- [x]` **and** a completion date in the text.
 
 ## UI (minimal, function over form)
 
-- [ ] [B15] **`app.js` shell** — picker narrowed to `image/jpeg,image/png,image/webp` (so iOS transcodes HEIC), status line, progress bar, preview canvas, route segmented control, line-density and line-width sliders, paper selector with orientation displayed rather than chosen, and Save/Share. Touch targets ≥44 px, no framework. (§11.1)
-- [ ] [B15] **UI states** — `idle`, `decoding`, `rendering-flat`, `model-required`, `model-downloading`, `rendering-photo`, `slow-backend`, `done`, `error` (stage-named). No "we guessed wrong" state exists, because there is no classifier. (§11.2)
-- [ ] [B15] **Share-first export** — `navigator.share({files})` primary, `canShare` probe, `<a download>` fallback for desktop. Verify *Save Image* lands in Photos on the installed PWA. (§3.6.2)
+- [x] [B15] **`app.js` shell** — picker narrowed to `image/jpeg,image/png,image/webp` (so iOS transcodes HEIC), status line, progress bar, preview canvas, Flat/Photo segmented control, line-density and line-width sliders, paper selector with orientation displayed rather than chosen, and Save/Share. Touch targets ≥44 px, no framework. Route switch resets density to that route's default (flat 4%, photo 7%). Slider input is debounced 150 ms — Stage 5 on an 8.4 M-pixel page is ~0.5 s, so coalescing beats queueing a render per input event. (2026-12-14) (§11.1)
+- [x] [B15] **UI states** — `idle`, `decoding`, `rendering-flat`, `model-required`, `model-downloading`, `rendering-photo`, `slow-backend`, `done`, `error` (stage-named). Photo selected without a model shows the download cost and awaits it rather than rendering a stub or erroring. (2026-12-14) (§11.2)
+- [x] [B15] **Share-first export** — protocol gained `export` → `export` carrying the PNG bytes transferred (not copied). `navigator.share({files})` primary with a `canShare` probe, `<a download>` fallback for desktop, and `AbortError` treated as "cancelled", not as a failure. Verified the emitted bytes carry a valid PNG signature; **the *Save Image* → Photos step still needs a device check**. (2026-12-14) (§3.6.2)
 
 ## Dev harness
 

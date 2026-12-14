@@ -17,6 +17,7 @@ export const IN = Object.freeze({
     RENDER: 'render',
     DOWNLOAD_MODEL: 'download-model',
     DIAGNOSTICS: 'diagnostics',
+    EXPORT: 'export',
     COMPARE: 'compare',
 });
 
@@ -27,6 +28,7 @@ export const OUT = Object.freeze({
     BACKEND: 'backend',
     MODEL_STATUS: 'model-status',
     RESULT: 'result',
+    EXPORT: 'export',
     ERROR: 'error',
 });
 
@@ -92,6 +94,7 @@ export function validateInbound(raw) {
     switch (type) {
         case IN.INIT:
         case IN.DIAGNOSTICS:
+        case IN.EXPORT:
             return { type };
 
         case IN.INGEST: {
