@@ -1,0 +1,98 @@
+# TODO
+
+Tracked work for the v3.0 rewrite described in `SPEC.md`. `SPEC.md` is the
+source of truth for behaviour; this file tracks delivery order only.
+
+Tag convention (parsed by `swd-progress-report`):
+
+- `[B<n>]` — blocker: serial, on the critical path, unblocks later work. Ordered.
+- `[L<n>]` — parallel lane: independent, can proceed alongside the blockers.
+- `[note]` — parked: superseded or deferred, excluded from live-work percentage.
+
+Regenerate the status board with:
+
+```bash
+python3 ~/.agents/skills/swd-progress-report/scripts/report.py --todo .
+```
+
+Closing an item means `- [x]` **and** a completion date in the text.
+
+---
+
+## Foundational
+
+- [x] [B0] **Commit SPEC v3.0** — mobile-first rewrite, all v2.3 errors catalogued in Appendix A. (2026-12-14)
+- [ ] [B1] **Scaffold the repository** — create `pipeline/`, `scripts/`, `test/fixtures/`; `.gitignore` gains `vendor/`; `README.md` states the app is a static, offline, no-backend PWA. (§9.1)
+- [ ] [B2] **Lock files and vendoring script** — `models.lock.json` (§5.2 schema, ORMBg uint8 pinned to `034e2d8…`), `deps.lock.json` for `onnxruntime-web` 1.31.1, and `scripts/vendor-deps.mjs` which fetches by pinned commit SHA and verifies `sha256` + byte length. Must fail loudly on mismatch. (§5)
+- [ ] [B3] **`pipeline/diagnostics.js`** — 512-entry ring buffer, `window.onerror` / `onunhandledrejection` / worker `error` capture, category + level filtering, merge-and-order for the main thread, and a `toText()` for the clipboard. Everything else logs through this, so it lands first. (§8)
+- [ ] [B4] **`worker.js` skeleton** — module worker, the full message protocol from §3.0, every handler wrapped so a throw becomes an `error` message rather than a dead worker, stages stubbed to emit `progress` and `log`. Backend probe reports `webgpu`/`wasm` and `shader-f16`. (§2.1, §3.0)
+
+## Pure primitives (no DOM, no browser — unit-testable immediately)
+
+- [ ] [L1] **`pipeline/edt.js` + tests** — exact Euclidean distance transform, Felzenszwalb–Huttenlocher separable 1D squared-distance passes. Not a chamfer approximation: diagonal bias is a correctness bug for stroke weighting, not a rounding detail. Tests against hand-computed grids (1-px line, solid block, diagonal, empty, full). (§10.1)
+- [ ] [L1] **`pipeline/unionfind.js` + tests** — single `Int32Array`, negative-size-in-root. Tests assert the size invariant directly, component counts on known images, and the 4-connected-paper vs 8-connected-ink divergence on a checkerboard. (§10.1)
+- [ ] [L1] **`pipeline/colour.js` + tests** — 256-entry sRGB→linear LUT, linear RGB→OKLab, squared ΔE. Determinism test: fixed seed → identical palette across runs. (§3.4)
+- [ ] [L1] **Test runner wiring** — `node --test` over `test/*.test.mjs`, importing the exact modules the Worker imports. No browser, no mocks of the pipeline itself. (§10.1)
+
+## Ingest
+
+- [ ] [B5] **`pipeline/stage1-ingest.js`** — `createImageBitmap` with unconditional `imageOrientation: 'from-image'`, white-fill composite for alpha, downscale by drawing into a sized `OffscreenCanvas` (never `resizeWidth`), blob-size and pixel-count guards, edge floor. Emits `workRGBA` + source/work dimensions. (§3.1)
+- [ ] [B5] **Ingest fixtures** — EXIF-rotated JPEG (fails loudly if orientation is dropped), transparent PNG, 64×64 boundary case, >12 MP case. (§10.2)
+
+## Print raster and export (no models required — validate the output path early)
+
+- [ ] [B6] **`pipeline/stage5-print.js` — framing** — Letter/A4, orientation follows source aspect, fit-and-center inside the safe margin, bilinear upsample into a `Uint8Array` `linePage` covering the fitted rect only. Symmetry and four-sided margin tests. (§3.5.1)
+- [ ] [B6] **`pipeline/stage5-print.js` — ink-coverage threshold** — 256-bin histogram over the fitted rect only (margins must not dilute the target), walk upward from ink to find `T` for the target fraction. Tests: exact `T` on synthetic histograms, monotone-rescale invariance, margin exclusion. (§3.5.2)
+- [ ] [B7] **`pipeline/stage5-print.js` — stroke weighting** — signed EDT, `keep = s >= -(W-1)/2`. Test: 1-px line reweights to exactly `LINE_WIDTH_PX`; thick block preserved with `HOLLOW_THICK` off, becomes a `W`-wide outline with it on. (§3.5.3)
+- [ ] [B7] **`pipeline/stage5-print.js` — cleanup** — union-find pinhole fill (4-conn, 140 px) then speck removal (8-conn, `W²`), with EDT freed before the union-find allocation so peak stays ≈60 MB. (§3.5.4, §7.3)
+- [ ] [B8] **`pipeline/stage6-export.js` — preview** — area-averaged downsample to the canvas's real device pixel size (not a fixed width), transferred as `ImageBitmap`. Include the 1:1 pinch-zoom path. (§3.6.1)
+- [ ] [B8] **`pipeline/stage6-export.js` — PNG writer** — hand-rolled: signature, `IHDR` (bit depth 1, colour type 0), `pHYs` = 11811 px/m, `IDAT` via `CompressionStream('deflate')`, filter byte 0 per scanline, CRC32. Tests: header fields, CRC32 of a known payload, `IDAT` round-trip. (§3.6.2)
+
+## PWA and deployment
+
+- [ ] [B9] **Service worker and cache manifest** — `sw.js` with a generated precache manifest, versioned by content hash; `scripts/gen-sw-manifest.mjs` regenerates it from an explicit file list. `manifest.webmanifest` with `display: standalone`, `start_url`, theme colour. (§6, §9.1)
+- [ ] [B9] **Storage handling** — request `navigator.storage.persist()` on first model download; surface `navigator.storage.estimate()` beside download progress; state plainly that an installed PWA gets its own storage container, so the model is fetched once per container. (§6)
+- [ ] [B10] **Deploy workflow and first device-reachable deploy** — `.github/workflows/deploy.yml` (vendor → gen manifest → deploy, excluding `dev.*`, `test/`, `scripts/`, `*.lock.json`). Static host with HTTPS and COOP/COEP. A real deploy is required before anything can be exercised on the phone. (§6, §9.4)
+
+## Flat route (first complete end-to-end page, zero model download)
+
+- [ ] [B11] **`pipeline/stage4-flat.js`** — OKLab, K-means++ (`K_0=8`, seeded, 1/10 subsample, 3 passes, ΔE merge at 5), 3×3 mode filter, per-label morphological open with nearest-label reassignment, region merge, boundary extraction, σ≈1 blur. Runs at `FLAT_MAX_EDGE` 2048. (§3.4)
+- [ ] [B11] **Flat-route tests** — K-means determinism under fixed seed, ΔE merge reduces K as expected, mode-filter tie-break, fringe case: a two-colour field with an anti-aliased seam must yield one boundary and not two. (§10.1)
+- [ ] [B11] **First end-to-end verification** — a flat logo with a wordmark produces a printable page through Stages 1→5→6 with no model loaded. This is the first point where the whole output path is proven. (§10.3)
+
+## Photo route (models)
+
+- [ ] [B12] **ORT integration** — vendor 1.31.1, import the **WebGPU entry point** (the default bundle has no JSEP and silently degrades to WASM), set `env.wasm.wasmPaths` to the vendored directory, vendor `ort-wasm-simd-threaded.jsep.wasm`, probe the adapter and `shader-f16`, log the provider actually selected. (§9.3)
+- [ ] [B13] **`pipeline/segmenters.js` registry + model delivery** — registry rows are data (`id`, `repo`, `revision`, `file`, `bytes`, `sha256`, `inputEdge`, `preprocess`, `outputActivation`), never hardcoded call sites. Download path with byte progress and `model-status` messages; cache in Cache API; nothing fetched after first install. (§4.2, §5, §7.4)
+- [ ] [B14] **`pipeline/stage3-photo.js`** — 1024² stretched `x/255` preprocessing (not ImageNet stats), sigmoid verification, mask guard (non-finite, >0.98, <0.02 → skip masking and log loudly), optional bilateral matte refinement, white composite, Informative Drawings at long edge 1024 with dims rounded to ×32 (no square padding, no `paddingOffsets`), `×255` normalisation, border-ring polarity check. Pre-flight adapter check + watchdog per §7.4 — never claim to cancel an inference. (§3.3)
+- [ ] [B14] **Photo-route tests** — preprocessing range and channel order, polarity detector on inverted input, mask-guard branches, dims-to-×32 rounding.
+
+## UI (minimal, function over form)
+
+- [ ] [B15] **`app.js` shell** — picker narrowed to `image/jpeg,image/png,image/webp` (so iOS transcodes HEIC), status line, progress bar, preview canvas, route segmented control, line-density and line-width sliders, paper selector with orientation displayed rather than chosen, and Save/Share. Touch targets ≥44 px, no framework. (§11.1)
+- [ ] [B15] **UI states** — `idle`, `decoding`, `rendering-flat`, `model-required`, `model-downloading`, `rendering-photo`, `slow-backend`, `done`, `error` (stage-named). No "we guessed wrong" state exists, because there is no classifier. (§11.2)
+- [ ] [B15] **Share-first export** — `navigator.share({files})` primary, `canShare` probe, `<a download>` fallback for desktop. Verify *Save Image* lands in Photos on the installed PWA. (§3.6.2)
+
+## Dev harness
+
+- [ ] [B16] **`dev.html` / `dev.js` comparison harness** — separate entry, never deployed, never referenced by `index.html`. Compares full end-to-end output (mask, line drawing, print raster) per model plus a no-segmentation control, with per-stage timing and peak memory. Sequential load → run → dispose, because six candidates resident is ~230 MB and a tab kill. (§12)
+- [ ] [L2] **Model evaluation run** — compare `ormbg-uint8` (v1 default), `ormbg-fp16`, `ormbg-fp32`, `birefnet-lite-fp16`, `modnet-uint8`, `u2netp-fp32` on one image from each input class. Record whether ORMBg's human training generalises to cats and cars, and whether 88 MB of BiRefNet is worth its licence-clean but quantisation-free weight. (§4.2, §12)
+
+## Testing and acceptance
+
+- [ ] [L3] **Fixture set** — the 11 synthetic inputs in §10.2 (transparent PNG, EXIF-rotated, 4:3 landscape, portrait subject, logo with wordmark, logo with gradient, cat texture, low-contrast car, 1-px grid, solid black block, 64×64). Generated, not scraped, so licences stay clean.
+- [ ] [L4] **CI extras** — `.github/workflows/model-drift.yml` (scheduled, opens an issue on upstream drift, never bumps the lock) and a `report.py --check` staleness gate.
+- [ ] [B17] **Device acceptance** — iPhone 13 Pro Max / iOS 27.0.1, Safari-installed PWA over HTTPS, WebGPU active: one page each from a person photo, a car, a cat, and a wordmark logo, each saved via *Save Image* into Photos and printed from Photos. Then the six criteria in §10.3, including the no-network-after-install check and the kill-mid-run relaunch check.
+
+## Housekeeping
+
+- [ ] [L5] **Configure git identity** — neither local nor global `user.name`/`user.email` is set; the v3.0 commit needed a one-off `-c`. Set it before the next commit. 
+- [ ] [L5] **Retire the v2.4 implementation** — delete the TEED/BiRefNet/vector-stroke `app.js` and `index.html`, and `models/teed.onnx`, once the v3.0 pipeline reaches acceptance. `models/line-drawings.onnx` is retained: it is the Informative Drawings artifact the spec pins (`sha256 1fef40b8…f498`).
+- [ ] [L5] **`README.md`** — what the app is, that it is offline and has no backend, the Safari-only iOS install path, and how to run the report script.
+
+## Parked
+
+- [ ] [note] PDF export (true paper-size page, 1-bit image XObject) — the better long-term print path, but the user's actual workflow is Save-to-Photos, so PNG covers v1. Revisit if Photos-app printing proves lossy.
+- [ ] [note] SVG / vector export via `imagetracerjs` (Public Domain) — deferred; `potrace-wasm` is GPL-2.0 and remains permanently excluded.
+- [ ] [note] Auto photo/flat classifier — deliberately deleted in v3.0. Both routes are computed and the user chooses. Only revisit if the two-up UI proves annoying in daily use.
+- [ ] [note] Higher photo-route resolution (`PHOTO_LINE_EDGE` > 1024) — the spec keeps this a parameter rather than a constant, to be raised only after measuring Informative Drawings at 1536–2048 on the A15.
