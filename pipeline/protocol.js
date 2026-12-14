@@ -55,6 +55,16 @@ function requireEnum(value, allowed, field, type) {
     return value;
 }
 
+function optionalInt(value, field, type, { min, max } = {}) {
+    if (value === undefined || value === null) return undefined;
+    if (!Number.isInteger(value)) {
+        fail(`${field} must be an integer, got ${JSON.stringify(value)}`, type, field);
+    }
+    if (min !== undefined && value < min) fail(`${field} must be >= ${min}, got ${value}`, type, field);
+    if (max !== undefined && value > max) fail(`${field} must be <= ${max}, got ${value}`, type, field);
+    return value;
+}
+
 function optionalNumber(value, field, type, { min, max } = {}) {
     if (value === undefined || value === null) return undefined;
     if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -109,6 +119,14 @@ export function validateInbound(raw) {
                 min: PRINT.lineWidthRange[0],
                 max: PRINT.lineWidthRange[1],
             });
+            // Preview geometry comes from the main thread: only it knows the
+            // canvas's real device-pixel size (SPEC §3.6.1).
+            const previewW = optionalInt(raw.previewW, 'previewW', type, { min: 1, max: 8192 });
+            const previewH = optionalInt(raw.previewH, 'previewH', type, { min: 1, max: 8192 });
+            if ((previewW === undefined) !== (previewH === undefined)) {
+                fail('previewW and previewH must be supplied together', type, 'previewW');
+            }
+
             return {
                 type,
                 route,
@@ -116,6 +134,8 @@ export function validateInbound(raw) {
                 orientation,
                 density: density ?? PRINT.inkTarget[route],
                 thickness: thickness ?? PRINT.lineWidthPx,
+                previewW,
+                previewH,
             };
         }
 

@@ -133,3 +133,26 @@ test('defaultsFor mirrors the print constants', () => {
         thickness: PRINT.lineWidthPx,
     });
 });
+
+test('render accepts an optional preview size, but only as a pair', () => {
+    const both = validateInbound({ type: 'render', previewW: 1290, previewH: 1670 });
+    assert.equal(both.previewW, 1290);
+    assert.equal(both.previewH, 1670);
+
+    const neither = validateInbound({ type: 'render' });
+    assert.equal(neither.previewW, undefined);
+    assert.equal(neither.previewH, undefined);
+
+    assert.throws(
+        () => validateInbound({ type: 'render', previewW: 800 }),
+        /must be supplied together/
+    );
+    assert.throws(
+        () => validateInbound({ type: 'render', previewW: 800.5, previewH: 600 }),
+        /must be an integer/
+    );
+    assert.throws(
+        () => validateInbound({ type: 'render', previewW: 0, previewH: 600 }),
+        /previewW must be >= 1/
+    );
+});

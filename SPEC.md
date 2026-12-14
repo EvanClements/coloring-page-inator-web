@@ -89,7 +89,7 @@ Main → Worker:
 | :--- | :--- | :--- |
 | `init` | — | Import ORT, probe backend, restore cached sessions |
 | `ingest` | `{ blob }` | Stage 1. Discards all prior state |
-| `render` | `{ route, density, thickness, paper, orientation }` | Stages 3–6 for the selected route, or Stage 5–6 only if the line map is already computed |
+| `render` | `{ route, density, thickness, paper, orientation, previewW?, previewH? }` | Stages 3–6 for the selected route, or Stage 5–6 only if the line map is already computed. `previewW`/`previewH` are the canvas's device-pixel size, supplied only by the main thread, and must be given together |
 | `download-model` | `{ id }` | Fetch + cache the model, reporting progress |
 | `diagnostics` | — | Return the log ring buffer |
 | `compare` | `{ models[], settings }` | **Dev harness only** (§12) |

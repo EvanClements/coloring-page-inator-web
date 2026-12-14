@@ -15,6 +15,7 @@ import { createLog, installGlobalCapture, guard } from './diagnostics.js';
 import { probeBackend, describeBackend } from './backend.js';
 import { ingestBlob } from './stage1-ingest.js';
 import { rasterizePrint } from './stage5-print.js';
+import { areaAveragePreview, clampPreviewSize } from './stage6-export.js';
 import { DIAGNOSTICS, PRINT } from './constants.js';
 import { IN, OUT, ProtocolError, validateInbound } from './protocol.js';
 
@@ -156,27 +157,55 @@ export function createRuntime(scope, deps = {}) {
             state.print = out;
             state.selected = msg.route;
 
-            emit({
-                type: OUT.RESULT,
-                route: msg.route,
-                // Stage 6 turns finalBinary into an ImageBitmap; until then the
-                // main thread has the metadata but no pixels.
-                previewBitmap: null,
-                meta: {
-                    stub: false,
-                    previewPending: true,
+            // Preview at the canvas's real device-pixel size, area-averaged, so
+            // what is on screen matches what prints (SPEC §3.6.1).
+            let previewBitmap = null;
+            let preview = null;
+            if (msg.previewW && msg.previewH && deps.platform?.createPreviewBitmap) {
+                const size = clampPreviewSize(
+                    msg.previewW,
+                    msg.previewH,
+                    out.layout.pageW,
+                    out.layout.pageH
+                );
+                const shot = areaAveragePreview(
+                    out.finalBinary,
+                    out.layout.pageW,
+                    out.layout.pageH,
+                    size.w,
+                    size.h
+                );
+                preview = { w: shot.w, h: shot.h };
+                try {
+                    previewBitmap = await deps.platform.createPreviewBitmap(shot);
+                } catch (err) {
+                    log.warn('stage', `preview bitmap failed: ${err?.message ?? err}`);
+                }
+            }
+
+            emit(
+                {
+                    type: OUT.RESULT,
                     route: msg.route,
-                    threshold: out.threshold,
-                    coverage: Number(out.coverage.toFixed(4)),
-                    unreachable: out.unreachable,
-                    page: { w: out.layout.pageW, h: out.layout.pageH },
-                    fitted: out.layout.rect,
-                    orientation: out.layout.orientation,
-                    paper: out.layout.paper,
-                    thickness: msg.thickness,
-                    stats: out.stats,
+                    previewBitmap,
+                    meta: {
+                        stub: false,
+                        previewPending: previewBitmap === null,
+                        route: msg.route,
+                        threshold: out.threshold,
+                        coverage: Number(out.coverage.toFixed(4)),
+                        unreachable: out.unreachable,
+                        page: { w: out.layout.pageW, h: out.layout.pageH },
+                        fitted: out.layout.rect,
+                        orientation: out.layout.orientation,
+                        paper: out.layout.paper,
+                        thickness: msg.thickness,
+                        stats: out.stats,
+                        preview,
+                    },
                 },
-            });
+                previewBitmap ? [previewBitmap] : undefined
+            );
             progress('render', 100);
         },
 

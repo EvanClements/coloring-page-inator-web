@@ -19,6 +19,10 @@ const runtime = createRuntime(self, {
         // Downscaling is done by drawing, never with resizeWidth/resizeHeight:
         // Safari's decode-time resize support is inconsistent.
         makeCanvas: (w, h) => new OffscreenCanvas(w, h),
+
+        // RGBA in, ImageBitmap out. A bitmap is transferable, so the preview
+        // crosses to the main thread without a copy.
+        createPreviewBitmap: ({ rgba, w, h }) => createImageBitmap(new ImageData(rgba, w, h)),
     },
 });
 

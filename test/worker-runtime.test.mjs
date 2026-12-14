@@ -342,3 +342,61 @@ test('render without a line map for the route stays an explicit stub', async () 
 
     rt.dispose();
 });
+
+function fakePlatformWithPreview() {
+    const base = fakePlatform({ srcW: 800, srcH: 600 });
+    const made = [];
+    return {
+        platform: {
+            ...base,
+            async createPreviewBitmap({ rgba, w, h }) {
+                made.push({ w, h, bytes: rgba.length });
+                return { __bitmap: true, w, h };
+            },
+        },
+        made,
+    };
+}
+
+test('render builds a preview bitmap at the requested size and transfers it', async () => {
+    const { scope, byType } = fakeScope();
+    const { platform, made } = fakePlatformWithPreview();
+    const rt = createRuntime(scope, { platform });
+
+    const sw = 32;
+    const sh = 48;
+    const data = new Float32Array(sw * sh).fill(255);
+    for (let x = 2; x < sw - 2; x++) data[20 * sw + x] = 0;
+    rt.state.lineMaps.flat = { data, w: sw, h: sh };
+
+    await rt.dispatch({ type: IN.RENDER, route: 'flat', previewW: 200, previewH: 300 });
+
+    const result = byType(OUT.RESULT)[0];
+    assert.equal(result.meta.previewPending, false);
+    assert.deepEqual(result.meta.preview, { w: 200, h: 300 });
+    assert.equal(result.previewBitmap.__bitmap, true);
+    assert.equal(made.length, 1);
+    assert.equal(made[0].bytes, 200 * 300 * 4);
+
+    rt.dispose();
+});
+
+test('a platform without createPreviewBitmap yields previewPending, not an error', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope, { platform: fakePlatform() });
+
+    const sw = 16;
+    const sh = 16;
+    const data = new Float32Array(sw * sh).fill(255);
+    data[8 * sw + 8] = 0;
+    rt.state.lineMaps.flat = { data, w: sw, h: sh };
+
+    await rt.dispatch({ type: IN.RENDER, route: 'flat', previewW: 100, previewH: 100 });
+
+    const result = byType(OUT.RESULT)[0];
+    assert.equal(result.meta.previewPending, true);
+    assert.equal(result.previewBitmap, null);
+    assert.deepEqual(byType(OUT.ERROR), []);
+
+    rt.dispose();
+});
