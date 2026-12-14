@@ -70,8 +70,11 @@ function handleWorkerMessage(event) {
 
         case 'progress':
             setProgress(msg.pct);
-            if (msg.pct >= 100) setProgress(null);
             setStatus(`${msg.stage}… ${msg.pct}%`);
+            if (msg.stage === 'ingest' && msg.pct >= 100) {
+                setProgress(null);
+                requestRender();
+            }
             break;
 
         case 'log':
@@ -111,6 +114,18 @@ function handleWorkerMessage(event) {
 
 function levelClass(level) {
     return level === 'error' ? 'error' : level === 'warn' ? 'warn' : level === 'debug' ? 'dim' : '';
+}
+
+/**
+ * Ask for a render of the selected route at the preview canvas's device-pixel
+ * box. The worker fits the page aspect inside that box, so the canvas is never
+ * squashed.
+ */
+function requestRender(route = 'flat') {
+    const dpr = window.devicePixelRatio || 1;
+    const boxW = Math.round(Math.min(window.innerWidth, 900) * dpr);
+    const boxH = Math.round(Math.max(320, window.innerHeight * 0.8) * dpr);
+    worker.postMessage({ type: 'render', route, previewW: boxW, previewH: boxH });
 }
 
 function showResult(msg) {
@@ -166,6 +181,7 @@ async function onFileChosen(file) {
     el.preview.hidden = true;
     el.previewNote.textContent = 'Ingesting…';
     setStatus('Reading image…');
+    setProgress(0);
     appendLog(`ingest ${file.name} (${(file.size / 1e6).toFixed(2)} MB)`, 'dim');
 
     worker.postMessage({ type: 'ingest', blob: file });

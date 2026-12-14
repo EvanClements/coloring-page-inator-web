@@ -15,7 +15,8 @@ import { createLog, installGlobalCapture, guard } from './diagnostics.js';
 import { probeBackend, describeBackend } from './backend.js';
 import { ingestBlob } from './stage1-ingest.js';
 import { rasterizePrint } from './stage5-print.js';
-import { areaAveragePreview, clampPreviewSize } from './stage6-export.js';
+import { buildFlatLineMap } from './stage4-flat.js';
+import { areaAveragePreview, fitPreviewSize } from './stage6-export.js';
 import { DIAGNOSTICS, PRINT } from './constants.js';
 import { IN, OUT, ProtocolError, validateInbound } from './protocol.js';
 
@@ -111,6 +112,15 @@ export function createRuntime(scope, deps = {}) {
                 'ingest',
                 `${result.srcW}x${result.srcH} -> ${result.w}x${result.h} (scale ${result.scale.toFixed(3)})`
             );
+
+            // The flat route is always computed on ingest (SPEC §3.2): it is
+            // pure JavaScript, so there is no reason to gate it, and it is the
+            // route that works with no model downloaded at all.
+            progress('flat', 40);
+            const flat = buildFlatLineMap(result.rgba, result.w, result.h, { logger: log });
+            state.lineMaps.flat = { data: flat.data, w: flat.w, h: flat.h };
+            log.info('stage', `flat line map: k=${flat.k} ${flat.w}x${flat.h}`);
+
             progress('ingest', 100);
         },
 
@@ -162,11 +172,11 @@ export function createRuntime(scope, deps = {}) {
             let previewBitmap = null;
             let preview = null;
             if (msg.previewW && msg.previewH && deps.platform?.createPreviewBitmap) {
-                const size = clampPreviewSize(
-                    msg.previewW,
-                    msg.previewH,
+                const size = fitPreviewSize(
                     out.layout.pageW,
-                    out.layout.pageH
+                    out.layout.pageH,
+                    msg.previewW,
+                    msg.previewH
                 );
                 const shot = areaAveragePreview(
                     out.finalBinary,

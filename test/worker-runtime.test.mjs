@@ -149,13 +149,20 @@ test('a second ingest discards the previous line maps', async () => {
     const { scope } = fakeScope();
     const rt = createRuntime(scope, { platform: fakePlatform() });
 
-    rt.state.lineMaps.flat = new Float32Array(4);
+    rt.state.lineMaps.flat = { data: new Float32Array(4), w: 2, h: 2 };
     rt.state.selected = 'flat';
 
     await rt.dispatch({ type: IN.INGEST, blob: { size: 1000 } });
 
-    assert.equal(rt.state.lineMaps.flat, null);
+    // The old map is gone and replaced by the fresh flat route output.
     assert.equal(rt.state.selected, null);
+    assert.equal(rt.state.lineMaps.flat.w, 800);
+    assert.equal(rt.state.lineMaps.flat.h, 600);
+
+    // NB: assert on scalar properties, never on the whole typed array --
+    // failure formatting inspects the value, and a 480k-element Float32Array
+    // in an assertion message exhausts the heap.
+    assert.ok(rt.state.lineMaps.flat.data instanceof Float32Array);
 
     rt.dispose();
 });
@@ -373,10 +380,12 @@ test('render builds a preview bitmap at the requested size and transfers it', as
 
     const result = byType(OUT.RESULT)[0];
     assert.equal(result.meta.previewPending, false);
-    assert.deepEqual(result.meta.preview, { w: 200, h: 300 });
+    // The box is 200x300 but the page is 2550x3300, so the preview is fitted to
+    // the page aspect inside the box.
+    assert.deepEqual(result.meta.preview, { w: 200, h: 259 });
     assert.equal(result.previewBitmap.__bitmap, true);
     assert.equal(made.length, 1);
-    assert.equal(made[0].bytes, 200 * 300 * 4);
+    assert.equal(made[0].bytes, 200 * 259 * 4);
 
     rt.dispose();
 });
@@ -397,6 +406,25 @@ test('a platform without createPreviewBitmap yields previewPending, not an error
     assert.equal(result.meta.previewPending, true);
     assert.equal(result.previewBitmap, null);
     assert.deepEqual(byType(OUT.ERROR), []);
+
+    rt.dispose();
+});
+
+test('ingest computes the flat line map', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope, { platform: fakePlatform({ srcW: 400, srcH: 300 }) });
+
+    await rt.dispatch({ type: IN.INGEST, blob: { size: 1000 } });
+
+    const map = rt.state.lineMaps.flat;
+    assert.ok(map, 'the flat route must be populated by ingest');
+    assert.equal(map.w, 400);
+    assert.equal(map.h, 300);
+    assert.ok(map.data instanceof Float32Array);
+    assert.equal(map.data.length, 400 * 300);
+
+    const line = byType(OUT.LOG).find((m) => /flat line map/.test(m.message));
+    assert.ok(line, 'the flat route should log its cluster count');
 
     rt.dispose();
 });

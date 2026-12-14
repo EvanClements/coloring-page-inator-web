@@ -6,7 +6,7 @@ import {
     packScanlines1Bit,
     encodePng1Bit,
     areaAveragePreview,
-    clampPreviewSize,
+    fitPreviewSize,
 } from '../pipeline/stage6-export.js';
 import { PRINT } from '../pipeline/constants.js';
 
@@ -227,15 +227,26 @@ test('area averaging rejects a degenerate preview size', () => {
     assert.throws(() => areaAveragePreview(new Uint8Array(4), 2, 2, 0, 1), /invalid preview size/);
 });
 
-test('clampPreviewSize never upscales and never exceeds the cap', () => {
-    // Clamping preserves the *requested* aspect, which is already the canvas
-    // aspect; it only forbids exceeding the page or the hard cap.
-    assert.deepEqual(clampPreviewSize(5000, 5000, 2550, 3300), { w: 2550, h: 2550 });
-    assert.deepEqual(clampPreviewSize(5000, 4000, 2550, 3300), { w: 2550, h: 2040 });
+test('fitPreviewSize preserves the page aspect inside the requested box', () => {
+    // A portrait page in a square box: the height binds, and the result keeps
+    // the page's 2550:3300 ratio rather than becoming square.
+    const square = fitPreviewSize(2550, 3300, 1000, 1000);
+    assert.equal(square.w, Math.round(2550 * (1000 / 3300)));
+    assert.equal(square.h, 1000);
+    assert.ok(Math.abs(square.w / square.h - 2550 / 3300) < 0.01);
 
-    // Asking for something already small is honoured.
-    assert.deepEqual(clampPreviewSize(800, 600, 2550, 3300), { w: 800, h: 600 });
+    // A landscape page in a portrait box: width binds.
+    const wide = fitPreviewSize(3300, 2550, 400, 1000);
+    assert.equal(wide.w, 400);
+    assert.equal(wide.h, Math.round(2550 * (400 / 3300)));
 
-    // The hard cap wins for very large pages.
-    assert.deepEqual(clampPreviewSize(8000, 8000, 10000, 10000, 4096), { w: 4096, h: 4096 });
+    // A box larger than the page must not upscale.
+    const capped = fitPreviewSize(800, 600, 5000, 5000);
+    assert.deepEqual(capped, { w: 800, h: 600 });
+
+    // The hard cap still applies for very large pages.
+    const limited = fitPreviewSize(10000, 10000, 20000, 20000, 4096);
+    assert.deepEqual(limited, { w: 4096, h: 4096 });
+
+    assert.throws(() => fitPreviewSize(100, 100, 0, 100), /invalid preview box/);
 });

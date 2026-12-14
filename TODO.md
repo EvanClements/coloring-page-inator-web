@@ -56,9 +56,9 @@ Closing an item means `- [x]` **and** a completion date in the text.
 
 ## Flat route (first complete end-to-end page, zero model download)
 
-- [ ] [B11] **`pipeline/stage4-flat.js`** — OKLab, K-means++ (`K_0=8`, seeded, 1/10 subsample, 3 passes, ΔE merge at 5), 3×3 mode filter, per-label morphological open with nearest-label reassignment, region merge, boundary extraction, σ≈1 blur. Runs at `FLAT_MAX_EDGE` 2048. (§3.4)
-- [ ] [B11] **Flat-route tests** — K-means determinism under fixed seed, ΔE merge reduces K as expected, mode-filter tie-break, fringe case: a two-colour field with an anti-aliased seam must yield one boundary and not two. (§10.1)
-- [ ] [B11] **First end-to-end verification** — a flat logo with a wordmark produces a printable page through Stages 1→5→6 with no model loaded. This is the first point where the whole output path is proven. (§10.3)
+- [x] [B11] **`pipeline/stage4-flat.js`** — OKLab, K-means++ (`K_0=8`, seeded, 1/10 strided subsample, 3 full passes with early exit, ΔE merge at 5 down to `kMin`), 3×3 mode filter, morphological open per label with nearest-surviving reassignment (multi-source BFS seeded in raster order), small-region merge, boundary extraction, σ≈1 blur. **Performance finding:** the first version scanned all 256 possible label values in the region-merge pass, ~800 M operations of pure waste at 2048×1536; scanning only labels actually present cut 1.60 s → 0.91 s. (2026-12-14) (§3.4)
+- [x] [B11] **Flat-route tests** — K-means determinism for a fixed seed and difference across seeds, ΔE merge reducing K, `kMin` floor holding for a single-colour image, mode-filter isolated-pixel removal, 1-px seam deleted rather than reinforced, a thick region surviving the open, small-island absorption, blur preserving the mean, and end-to-end two-colour split outlined at the join. (2026-12-14) (§10.1)
+- [ ] [B11] **First end-to-end verification** — a flat logo with a wordmark produces a printable page through Stages 1→5→6 with no model loaded. The path is wired and covered by synthetic tests (ingest → flat → render → preview through the real message protocol), but the wordmark legibility check needs a real image on the device. (§10.3)
 
 ## Photo route (models)
 

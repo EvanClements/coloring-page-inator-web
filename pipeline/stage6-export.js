@@ -187,13 +187,21 @@ export function areaAveragePreview(binary, srcW, srcH, dstW, dstH) {
 }
 
 /**
- * Clamp a requested preview size: never larger than the page (upscaling a
- * preview adds cost for no detail) and never absurd.
+ * Fit the page's aspect ratio inside a requested preview box.
+ *
+ * The box is the canvas's device-pixel dimensions; the page may be a different
+ * shape (a portrait page in a wide box, or the reverse). Returning the box
+ * dimensions unchanged would squash the preview out of proportion, so the page
+ * aspect is preserved and the result is letterboxed by the canvas instead.
+ *
+ * Never upscales past the page: a preview larger than the page adds cost for no
+ * detail.
  */
-export function clampPreviewSize(requestedW, requestedH, pageW, pageH, maxEdge = 4096) {
-    const scale = Math.min(1, maxEdge / Math.max(requestedW, requestedH), pageW / requestedW, pageH / requestedH);
+export function fitPreviewSize(pageW, pageH, boxW, boxH, maxEdge = 4096) {
+    if (!(boxW >= 1 && boxH >= 1)) throw new RangeError(`invalid preview box ${boxW}x${boxH}`);
+    const scale = Math.min(1, boxW / pageW, boxH / pageH, maxEdge / Math.max(pageW, pageH));
     return {
-        w: Math.max(1, Math.round(requestedW * scale)),
-        h: Math.max(1, Math.round(requestedH * scale)),
+        w: Math.max(1, Math.round(pageW * scale)),
+        h: Math.max(1, Math.round(pageH * scale)),
     };
 }
