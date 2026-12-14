@@ -421,9 +421,17 @@ All magic numbers live here and nowhere else.
 | `binarized` | `Uint8Array` | 8.4 MB |
 | EDT scratch | `Float32Array` | 33.7 MB |
 | `finalBinary` | `Uint8Array` | 8.4 MB |
-| union-find | `Int32Array` | 33.7 MB |
+| labeling (`uf` + `labels`) | 2 × `Int32Array` | 67.4 MB |
 
-Sequenced so EDT is freed before union-find allocates: **peak ≈ 60 MB** during Stage 5, ≈ 95 MB with the high-resolution flat buffers resident, ≈ 140 MB including model weights. This corrects v2.3's 78–80 MB figure, which omitted several live buffers.
+Sequenced so EDT is freed before labelling allocates. **Peak ≈ 85 MB** during
+cleanup (`reweighted` 8.4 + output copy 8.4 + `uf` 33.7 + `labels` 33.7), and
+≈ 130 MB with model weights resident.
+
+Two corrections to the original table: labelling needs **two** `Int32Array`s
+(disjoint-set forest plus labels), not one, and the earlier "~60 MB" figure
+assumed a single shared buffer. The relabel table is a `Map` rather than a third
+`Int32Array` — component counts are in the thousands, not the millions — which
+saved 33.7 MB.
 
 `FLAT_MAX_EDGE = 2560` raises the flat-route OKLab transient by ~57% (3 × 6.55 M × 4 B ≈ 78 MB) — permissible but the reason 2048 is the default.
 

@@ -14,7 +14,8 @@
 import { createLog, installGlobalCapture, guard } from './diagnostics.js';
 import { probeBackend, describeBackend } from './backend.js';
 import { ingestBlob } from './stage1-ingest.js';
-import { DIAGNOSTICS } from './constants.js';
+import { rasterizePrint } from './stage5-print.js';
+import { DIAGNOSTICS, PRINT } from './constants.js';
 import { IN, OUT, ProtocolError, validateInbound } from './protocol.js';
 
 /**
@@ -29,6 +30,7 @@ export function createRuntime(scope, deps = {}) {
         initialized: false,
         backend: null,
         ingest: null,
+        // route -> { data: Float32Array, w, h }
         lineMaps: { flat: null, photo: null },
         selected: null,
     };
@@ -112,29 +114,70 @@ export function createRuntime(scope, deps = {}) {
         },
 
         async [IN.RENDER](msg) {
-            progress('render', 0);
-            log.info(
-                'stage',
-                `render stubbed: route=${msg.route} paper=${msg.paper} ` +
-                    `density=${msg.density} thickness=${msg.thickness}`
-            );
-            progress('render', 100);
+            const entry = state.lineMaps[msg.route];
 
-            // Honest stub: no bitmap yet, and meta says so, so the UI can't
-            // mistake a placeholder for a real page.
+            // No line map for this route yet: the stage that produces it is not
+            // implemented. Say so, rather than emitting a plausible-looking
+            // blank page.
+            if (!entry) {
+                progress('render', 0);
+                emit({
+                    type: OUT.RESULT,
+                    route: msg.route,
+                    previewBitmap: null,
+                    meta: {
+                        stub: true,
+                        reason: `no ${msg.route} line map yet`,
+                        paper: msg.paper,
+                        orientation: msg.orientation,
+                        density: msg.density,
+                        thickness: msg.thickness,
+                        source: state.ingest ? { w: state.ingest.w, h: state.ingest.h } : null,
+                    },
+                });
+                progress('render', 100);
+                return;
+            }
+
+            progress('render', 10);
+            const out = rasterizePrint({
+                lineMap: entry.data,
+                srcW: entry.w,
+                srcH: entry.h,
+                paper: msg.paper,
+                orientation: msg.orientation,
+                density: msg.density,
+                thickness: msg.thickness,
+                hollowThick: PRINT.hollowThick,
+                logger: log,
+            });
+            progress('render', 90);
+
+            state.print = out;
+            state.selected = msg.route;
+
             emit({
                 type: OUT.RESULT,
                 route: msg.route,
+                // Stage 6 turns finalBinary into an ImageBitmap; until then the
+                // main thread has the metadata but no pixels.
                 previewBitmap: null,
                 meta: {
-                    stub: true,
-                    paper: msg.paper,
-                    orientation: msg.orientation,
-                    density: msg.density,
+                    stub: false,
+                    previewPending: true,
+                    route: msg.route,
+                    threshold: out.threshold,
+                    coverage: Number(out.coverage.toFixed(4)),
+                    unreachable: out.unreachable,
+                    page: { w: out.layout.pageW, h: out.layout.pageH },
+                    fitted: out.layout.rect,
+                    orientation: out.layout.orientation,
+                    paper: out.layout.paper,
                     thickness: msg.thickness,
-                    source: state.ingest ? { w: state.ingest.w, h: state.ingest.h } : null,
+                    stats: out.stats,
                 },
             });
+            progress('render', 100);
         },
 
         async [IN.DOWNLOAD_MODEL](msg) {

@@ -297,3 +297,48 @@ test('dispose detaches capture and clears the log', async () => {
     assert.equal(listeners.size, 0);
     assert.equal(rt.log.size(), 0);
 });
+
+test('render rasterises a cached line map through Stage 5', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope, { platform: fakePlatform() });
+
+    // Stand in for Stage 4 / Stage 3, which are not implemented yet.
+    const sw = 32;
+    const sh = 48;
+    const data = new Float32Array(sw * sh).fill(255);
+    for (let x = 2; x < sw - 2; x++) data[20 * sw + x] = 0;
+
+    rt.state.lineMaps.flat = { data, w: sw, h: sh };
+    await rt.dispatch({ type: IN.RENDER, route: 'flat', density: 0.006, thickness: 5 });
+
+    const result = byType(OUT.RESULT)[0];
+    assert.equal(result.meta.stub, false, 'a real line map must not produce a stub');
+    assert.equal(result.meta.page.w, 2550);
+    assert.equal(result.meta.page.h, 3300);
+    assert.equal(result.meta.orientation, 'portrait');
+    assert.equal(result.meta.thickness, 5);
+    assert.ok(result.meta.coverage > 0, 'ink must survive to the page');
+    assert.equal(result.meta.previewPending, true, 'preview bitmap arrives with Stage 6');
+    assert.equal(result.previewBitmap, null);
+
+    assert.equal(rt.state.selected, 'flat');
+    assert.ok(rt.state.print.finalBinary.length === 2550 * 3300);
+    assert.deepEqual(byType(OUT.ERROR), []);
+
+    rt.dispose();
+});
+
+test('render without a line map for the route stays an explicit stub', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope, { platform: fakePlatform() });
+
+    rt.state.lineMaps.flat = { data: new Float32Array(4), w: 2, h: 2 };
+    // photo route has no map yet
+    await rt.dispatch({ type: IN.RENDER, route: 'photo' });
+
+    const result = byType(OUT.RESULT)[0];
+    assert.equal(result.meta.stub, true);
+    assert.match(result.meta.reason, /no photo line map/);
+
+    rt.dispose();
+});

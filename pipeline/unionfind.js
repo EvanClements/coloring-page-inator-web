@@ -99,7 +99,11 @@ export function labelComponents(bin, w, h, eight) {
     }
 
     // Compact roots to 1..count.
-    const remap = new Int32Array(n).fill(-1);
+    //
+    // A Map rather than an Int32Array(n) remap table: the number of components
+    // in a line drawing is thousands at most, while a third full-size Int32Array
+    // at 8.4 M pixels would cost another 33.7 MB for no benefit.
+    const remap = new Map();
     let count = 0;
     for (let i = 0; i < n; i++) {
         if (!bin[i]) {
@@ -107,8 +111,12 @@ export function labelComponents(bin, w, h, eight) {
             continue;
         }
         const root = find(uf, labels[i]);
-        if (remap[root] < 0) remap[root] = ++count;
-        labels[i] = remap[root];
+        let label = remap.get(root);
+        if (label === undefined) {
+            label = ++count;
+            remap.set(root, label);
+        }
+        labels[i] = label;
     }
 
     const sizes = new Int32Array(count + 1);
