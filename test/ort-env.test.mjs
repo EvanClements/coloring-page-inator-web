@@ -8,15 +8,20 @@ function fakeOrt() {
     return { env, __isOrt: true };
 }
 
-test('configureOrt points ORT at the vendored wasm directory', () => {
+test('configureOrt points ORT at the vendored asyncify wasm + glue', () => {
     const ort = fakeOrt();
     const out = configureOrt(ort, { baseUrl: 'https://example.test/vendor/ort/' });
 
-    assert.equal(ort.env.wasm.wasmPaths, 'https://example.test/vendor/ort/');
+    assert.deepEqual(ort.env.wasm.wasmPaths, {
+        wasm: 'https://example.test/vendor/ort/ort-wasm-simd-threaded.asyncify.wasm',
+        mjs: 'https://example.test/vendor/ort/ort-wasm-simd-threaded.asyncify.mjs',
+    });
     assert.equal(ort.env.wasm.numThreads, 1, 'threads must be pinned without COOP/COEP');
     assert.equal(ort.env.wasm.simd, true);
     assert.equal(ort.env.logLevel, 'warning');
-    assert.deepEqual(out, { wasmPaths: 'https://example.test/vendor/ort/', threads: 1 });
+    assert.equal(out.threads, 1);
+    assert.equal(out.wasmPaths.wasm.endsWith('asyncify.wasm'), true);
+    assert.equal(out.wasmPaths.mjs.endsWith('asyncify.mjs'), true);
 });
 
 test('configureOrt refuses a module that is not onnxruntime-web', () => {

@@ -16,8 +16,8 @@ const runtime = createRuntime(self, {
     // route.
     ortLoader: () => import('./vendor/ort/ort.webgpu.bundle.min.mjs'),
 
-    // The .bundle build inlines the glue, so only the .wasm is fetched — and it
-    // must be told where from.
+    // ORT 1.31's webgpu bundle loads the asyncify .wasm AND dynamically imports
+    // the asyncify .mjs glue; both must be vendored and pointed at.
     ortBaseUrl: new URL('./vendor/ort/', self.location.href).href,
 
     // Real fetch/caches for model delivery; injected so the runtime stays

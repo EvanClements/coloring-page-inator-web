@@ -528,7 +528,7 @@ vendor/                      gitignored: ORT js + .wasm, models
 `onnxruntime-web` **1.31.1**, pinned exactly in `deps.lock.json`.
 
 - Import the **WebGPU entry point** (`onnxruntime-web/webgpu`, or the vendored equivalent). The default bundle contains no JSEP, so `executionProviders: ['webgpu']` silently degrades.
-- Vendor `ort-wasm-simd-threaded.jsep.wasm` (used by WebGPU/WebNN paths) and, if threaded WASM is wanted, the plain threaded `.wasm`.
+- Vendor the **asyncify** pair the 1.31 webgpu bundle actually loads: `ort-wasm-simd-threaded.asyncify.wasm` **and** `ort-wasm-simd-threaded.asyncify.mjs`. The `.bundle` entry does *not* inline the glue — it dynamic-imports that `.mjs` — and the WebGPU build does not use the `jsep` wasm at all. Vendoring `jsep.wasm` yields "no available backend found" with no hint at the cause.
 - Set `env.wasm.wasmPaths` to the vendored directory. Do **not** rely on default resolution: ORT loads a companion `.mjs` glue file by dynamic `import()`, which has no valid base URL in some contexts.
 - DOM-free stages must not import ORT; only `worker.js` does.
 

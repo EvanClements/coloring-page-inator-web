@@ -20,10 +20,16 @@
       "sha256": "c90275ffcd0e74e8929f527840ce9339399bfd45f11a74887e4b81a893907b70"
     },
     {
-      "path": "ort-wasm-simd-threaded.jsep.wasm",
-      "dest": "ort/ort-wasm-simd-threaded.jsep.wasm",
-      "bytes": 29520971,
-      "sha256": "5ab8361783822d02a57d1e97cf2514bceb451a628f2b29ae0d7b6e618201ff8f"
+      "path": "ort-wasm-simd-threaded.asyncify.wasm",
+      "dest": "ort/ort-wasm-simd-threaded.asyncify.wasm",
+      "bytes": 28747738,
+      "sha256": "ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec"
+    },
+    {
+      "path": "ort-wasm-simd-threaded.asyncify.mjs",
+      "dest": "ort/ort-wasm-simd-threaded.asyncify.mjs",
+      "bytes": 53457,
+      "sha256": "59cf781530e1a16df2a291d78798e3ec1152467edaec402d6f9599d85047c302"
     }
   ]
 }

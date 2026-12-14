@@ -100,3 +100,16 @@ test('the WebGPU bundle build is the one pinned, not the bare entry point', asyn
         'must vendor the JSEP wasm the WebGPU EP needs'
     );
 });
+
+test('deps.lock.json pins the wasm build that the webgpu bundle actually loads', async () => {
+    const lock = await readLock('deps.lock.json');
+    const { ORT_WASM_FILE, ORT_GLUE_FILE } = await import('../pipeline/ort-env.js');
+    const names = (lock.files ?? []).map((f) => f.path);
+
+    // ORT 1.31's ort.webgpu.bundle.min.mjs loads the asyncify pair and
+    // dynamically imports the .mjs glue. Pinning jsep.wasm instead produced
+    // "no available backend found" with nothing pointing at the cause.
+    assert.ok(names.includes(ORT_WASM_FILE), `must pin ${ORT_WASM_FILE}`);
+    assert.ok(names.includes(ORT_GLUE_FILE), `must pin ${ORT_GLUE_FILE}`);
+    assert.ok(!names.some((n) => /jsep\.wasm$/.test(n)), 'the jsep build is not what the webgpu bundle loads');
+});

@@ -32,6 +32,7 @@
     "./pipeline/storage.js",
     "./pipeline/unionfind.js",
     "./pipeline/worker-runtime.js",
+    "./vendor/ort/ort-wasm-simd-threaded.asyncify.mjs",
     "./vendor/ort/ort.webgpu.bundle.min.mjs",
     "./worker.js"
 ] is fetched during `install`. It is the app shell plus the
@@ -39,7 +40,7 @@
  * - [
     "./models/line-drawings.onnx",
     "./vendor/models/ormbg-uint8.onnx",
-    "./vendor/ort/ort-wasm-simd-threaded.jsep.wasm"
+    "./vendor/ort/ort-wasm-simd-threaded.asyncify.wasm"
 ] is the 29.5 MB JSEP wasm and the 44 MB model. Prefetching those
  *   at install would mean a 74 MB download before the app becomes usable, which
  *   is hostile on cellular and delays the very first launch. They are cached on
@@ -50,7 +51,7 @@
  * offline. The difference is only *when* it is fetched.
  */
 
-const VERSION = '1bc46c7b0332';
+const VERSION = 'd36952039b23';
 const CACHE = `cpi-${VERSION}`;
 const PRECACHE = [
     "./app.js",
@@ -76,13 +77,14 @@ const PRECACHE = [
     "./pipeline/storage.js",
     "./pipeline/unionfind.js",
     "./pipeline/worker-runtime.js",
+    "./vendor/ort/ort-wasm-simd-threaded.asyncify.mjs",
     "./vendor/ort/ort.webgpu.bundle.min.mjs",
     "./worker.js"
 ];
 const RUNTIME = [
     "./models/line-drawings.onnx",
     "./vendor/models/ormbg-uint8.onnx",
-    "./vendor/ort/ort-wasm-simd-threaded.jsep.wasm"
+    "./vendor/ort/ort-wasm-simd-threaded.asyncify.wasm"
 ];
 
 self.addEventListener('install', (event) => {

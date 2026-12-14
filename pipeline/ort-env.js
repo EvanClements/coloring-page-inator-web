@@ -6,10 +6,13 @@
  * 1. **Wrong entry point.** The default `onnxruntime-web` bundle has no JSEP,
  *    so requesting the `webgpu` provider just falls through to WASM. The
  *    WebGPU bundle must be imported.
- * 2. **Unresolved wasm.** ORT loads a companion `.mjs`/`.wasm` pair. Because the
- *    `.bundle` build inlines the glue, only the `.wasm` is fetched — but it has
- *    to be told where from. A wrong `wasmPaths` shows up as a mysterious
- *    session-creation failure, not a missing-file error at import time.
+ * 2. **Wrong wasm build.** ORT 1.31's `ort.webgpu.bundle.min.mjs` loads
+ *    `ort-wasm-simd-threaded.asyncify.wasm` and dynamically imports the
+ *    companion `ort-wasm-simd-threaded.asyncify.mjs` glue. It does **not** use
+ *    the `jsep` build, and the `.bundle` does **not** inline the glue (its
+ *    only dynamic `import()` is the glue loader). Vendoring the wrong wasm
+ *    produces "no available backend found" with nothing pointing at the real
+ *    cause. Both forms are therefore passed as an object, not a bare prefix.
  * 3. **Threads.** Multi-threaded WASM needs `crossOriginIsolated` (COOP/COEP).
  *    GitHub Pages cannot send those headers, so threads must be pinned to 1 or
  *    ORT will try to spawn workers that cannot start.
@@ -22,13 +25,25 @@
  * @param {{baseUrl?: string, threads?: number, logLevel?: string}} [options]
  * @returns {{wasmPaths: string|undefined, threads: number}}
  */
-export function configureOrt(ort, { baseUrl, threads = 1, logLevel = 'warning' } = {}) {
+export const ORT_WASM_FILE = 'ort-wasm-simd-threaded.asyncify.wasm';
+export const ORT_GLUE_FILE = 'ort-wasm-simd-threaded.asyncify.mjs';
+
+export function configureOrt(
+    ort,
+    { baseUrl, threads = 1, logLevel = 'warning', wasmFile = ORT_WASM_FILE, glueFile = ORT_GLUE_FILE } = {}
+) {
     const env = ort?.env;
     if (!env?.wasm) {
         throw new TypeError('configureOrt requires an onnxruntime-web module with env.wasm');
     }
 
-    if (baseUrl) env.wasm.wasmPaths = baseUrl;
+    if (baseUrl) {
+        const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+        // Object form: ORT reads `wasmPaths.wasm` and `wasmPaths.mjs`
+        // separately. A bare string prefix works for the wasm but leaves the
+        // glue import to be resolved some other way.
+        env.wasm.wasmPaths = { wasm: `${base}${wasmFile}`, mjs: `${base}${glueFile}` };
+    }
     env.wasm.numThreads = threads;
     env.wasm.simd = true;
     if (env.logLevel !== undefined) env.logLevel = logLevel;
