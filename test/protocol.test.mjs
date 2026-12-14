@@ -170,3 +170,15 @@ test('prepare is photo-only and defaults to it', () => {
     assert.deepEqual(validateInbound({ type: 'prepare', route: 'photo' }), { type: 'prepare', route: 'photo' });
     assert.throws(() => validateInbound({ type: 'prepare', route: 'flat' }), /route must be one of photo/);
 });
+
+test('init accepts an optional forceProvider escape hatch', () => {
+    assert.deepEqual(validateInbound({ type: 'init', forceProvider: 'wasm' }), {
+        type: 'init',
+        forceProvider: 'wasm',
+    });
+    assert.deepEqual(validateInbound({ type: 'init', forceProvider: 'webgpu' }), {
+        type: 'init',
+        forceProvider: 'webgpu',
+    });
+    assert.throws(() => validateInbound({ type: 'init', forceProvider: 'cpu' }), /forceProvider must be one of/);
+});

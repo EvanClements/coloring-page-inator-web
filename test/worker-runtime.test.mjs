@@ -604,3 +604,16 @@ test('prepare refuses an asset whose hash does not match', async () => {
 
     rt.dispose();
 });
+
+test('init honours forceProvider=wasm even when WebGPU is available', async () => {
+    const { scope, byType } = fakeScope({ adapter: adapterWithF16 });
+    const rt = createRuntime(scope);
+
+    await rt.dispatch({ type: 'init', forceProvider: 'wasm' });
+
+    const backend = byType(OUT.BACKEND)[0];
+    assert.equal(backend.provider, 'wasm');
+    assert.equal(rt.state.backend.provider, 'wasm');
+
+    rt.dispose();
+});

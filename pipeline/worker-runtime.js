@@ -148,6 +148,12 @@ export function createRuntime(scope, deps = {}) {
         );
 
         state.lineMaps.photo = { data: lines.data, w: lines.w, h: lines.h };
+
+        // The RGBA is 12.6 MB at 2048x1536 and is not needed again: both routes
+        // now have a cached line map, and re-renders with different settings
+        // reuse it. Dropping it here lowers the peak exactly when Stage 5
+        // allocates its ~85 MB of page buffers.
+        if (state.ingest) state.ingest.rgba = null;
         log.info(
             'stage',
             `photo line map ${lines.w}x${lines.h}${lines.inverted ? ' (polarity inverted)' : ''}`
@@ -191,10 +197,17 @@ export function createRuntime(scope, deps = {}) {
     }
 
     const handlers = {
-        async [IN.INIT]() {
+        async [IN.INIT](msg) {
             progress('init', 5);
-            const backend = await probeBackend(scope);
+            const probed = await probeBackend(scope);
+            const backend =
+                msg.forceProvider === 'wasm'
+                    ? { provider: 'wasm', f16: false, reason: 'forced by the caller' }
+                    : msg.forceProvider === 'webgpu' && probed.provider !== 'webgpu'
+                      ? { ...probed, provider: 'wasm', reason: 'webgpu requested but unavailable' }
+                      : probed;
             state.backend = backend;
+            if (msg.forceProvider) log.warn('backend', `provider forced to ${backend.provider}`);
             state.initialized = true;
 
             log.info('backend', describeBackend(backend), { ...backend });

@@ -66,6 +66,35 @@ let state = {
 let renderTimer = null;
 let pendingExport = null;
 
+/**
+ * Crash breadcrumb. If WebKit kills the tab for memory, the in-memory log is
+ * gone and the reload looks like "the page just refreshed". Writing the last
+ * lines synchronously to sessionStorage means the next boot can show where the
+ * previous session died.
+ */
+const TRACE_KEY = 'cpi-trace-v1';
+const TRACE_LIMIT = 80;
+let trace = [];
+
+function loadTrace() {
+    try {
+        const raw = sessionStorage.getItem(TRACE_KEY);
+        return raw ? JSON.parse(raw) : [];
+    } catch {
+        return [];
+    }
+}
+
+function recordTrace(line) {
+    trace.push(`${new Date().toISOString()} ${line}`);
+    if (trace.length > TRACE_LIMIT) trace.shift();
+    try {
+        sessionStorage.setItem(TRACE_KEY, JSON.stringify(trace));
+    } catch {
+        /* storage may be unavailable; tracing is best-effort */
+    }
+}
+
 // ---------------------------------------------------------------- rendering
 
 function appendLog(text, cls = '') {
@@ -183,6 +212,10 @@ function scheduleRender() {
 
 function handleWorkerMessage(event) {
     const msg = event.data;
+
+    if (msg.type === 'progress') recordTrace(`progress ${msg.stage} ${msg.pct}%`);
+    else if (msg.type === 'error') recordTrace(`ERROR [${msg.stage}] ${msg.message}`);
+    else if (msg.type === 'log' && !msg.batch) recordTrace(`${msg.level} ${msg.category} ${msg.message}`);
 
     switch (msg.type) {
         case 'backend':
@@ -443,13 +476,26 @@ function syncLabels() {
 }
 
 function boot() {
+    const previous = loadTrace();
+    if (previous.length) {
+        appendLog('--- previous session trace (restored; if you did not reload on purpose, '
+            + 'the previous session was terminated) ---', 'warn');
+        for (const line of previous) appendLog(line, 'dim');
+        appendLog('--- end previous trace ---', 'warn');
+    }
+    trace = [];
+    recordTrace('boot');
+
     worker = new Worker('./worker.js', { type: 'module' });
     worker.onmessage = handleWorkerMessage;
     worker.onerror = (event) => {
         appendLog(`worker failed: ${event.message}`, 'error');
         setState('error', 'worker failed to start');
     };
-    worker.postMessage({ type: 'init' });
+    const ep = new URLSearchParams(location.search).get('ep');
+    // Diagnostic escape hatch: `?ep=wasm` forces the CPU provider, which
+    // separates "the WebGPU EP crashed" from "the tab ran out of memory".
+    worker.postMessage(ep === 'wasm' || ep === 'webgpu' ? { type: 'init', forceProvider: ep } : { type: 'init' });
     local.info('lifecycle', 'worker booted');
 }
 

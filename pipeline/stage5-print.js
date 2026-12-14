@@ -307,7 +307,7 @@ export function cleanup(binary, w, h, options = {}) {
  * Full Stage 5. Keeps no state; the Worker retains `binarized` so a thickness
  * change can re-run reweight + cleanup without re-thresholding.
  *
- * @returns {{layout: object, linePage: Uint8Array, binarized: Uint8Array,
+ * @returns {{layout: object, binarized: Uint8Array,
  *            finalBinary: Uint8Array, threshold: number, coverage: number,
  *            unreachable: boolean, stats: object}}
  */
@@ -381,7 +381,9 @@ export function rasterizePrint({
 
     return {
         layout,
-        linePage,
+        // linePage is deliberately not retained: 8.4 MB of a rounded, already
+        // thresholded field, and nothing downstream needs it. On a phone that
+        // is worth not holding.
         binarized: thresholds.binarized,
         finalBinary: cleaned.out,
         threshold: thresholds.threshold,

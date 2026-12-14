@@ -93,7 +93,16 @@ export function validateInbound(raw) {
     if (typeof type !== 'string') fail('message.type must be a string', undefined, 'type');
 
     switch (type) {
-        case IN.INIT:
+        case IN.INIT: {
+            // `?ep=wasm` forces the CPU provider: a crash inside the WebGPU EP is
+            // otherwise indistinguishable from a memory kill.
+            if (raw.forceProvider === undefined) return { type };
+            return {
+                type,
+                forceProvider: requireEnum(raw.forceProvider, ['wasm', 'webgpu'], 'forceProvider', type),
+            };
+        }
+
         case IN.DIAGNOSTICS:
         case IN.EXPORT:
             return { type };
