@@ -16,7 +16,7 @@ import { probeBackend, describeBackend } from './backend.js';
 import { ingestBlob } from './stage1-ingest.js';
 import { rasterizePrint } from './stage5-print.js';
 import { buildFlatLineMap } from './stage4-flat.js';
-import { configureOrt, providerList, describeOrt } from './ort-env.js';
+import { configureOrt, providerList, describeOrt, ORT_WASM_FILE, ORT_WASM_BYTES, ORT_WASM_SHA256 } from './ort-env.js';
 import { runSegmentation, runLineExtraction } from './stage3-photo.js';
 import { getSegmenter, modelUrl, LINE_MODEL, DEFAULT_SEGMENTER_ID } from './segmenters.js';
 import { loadModelBytes, openModelCache, verifyModelBytes } from './model-store.js';
@@ -152,6 +152,42 @@ export function createRuntime(scope, deps = {}) {
             'stage',
             `photo line map ${lines.w}x${lines.h}${lines.inverted ? ' (polarity inverted)' : ''}`
         );
+    }
+
+    /**
+     * Everything the photo route needs, in one list. The wasm is included even
+     * though ORT fetches it itself: prefetching it here warms the service
+     * worker cache, so the first render does not stall on 28 MB of wasm.
+     */
+    function photoAssetPlan() {
+        if (deps.photoAssets) return deps.photoAssets();
+        const base = (deps.modelBaseUrl ?? './').replace(/\/?$/, '/');
+        const ortBase = (deps.ortBaseUrl ?? './vendor/ort/').replace(/\/?$/, '/');
+        const row = getSegmenter(DEFAULT_SEGMENTER_ID);
+        return [
+            {
+                id: 'ort-wasm',
+                url: `${ortBase}${ORT_WASM_FILE}`,
+                bytes: ORT_WASM_BYTES,
+                sha256: ORT_WASM_SHA256,
+            },
+            {
+                id: 'segmenter',
+                url: modelUrl(row, base),
+                bytes: row.bytes,
+                sha256: row.sha256,
+                modelId: row.id,
+                row,
+            },
+            {
+                id: 'line-model',
+                url: `${base}${LINE_MODEL.path}`,
+                bytes: LINE_MODEL.bytes,
+                sha256: LINE_MODEL.sha256,
+                modelId: LINE_MODEL.id,
+                row: LINE_MODEL,
+            },
+        ];
     }
 
     const handlers = {
@@ -322,6 +358,54 @@ export function createRuntime(scope, deps = {}) {
                 previewBitmap ? [previewBitmap] : undefined
             );
             progress('render', 100);
+        },
+
+        async [IN.PREPARE]() {
+            const plan = photoAssetPlan();
+            const total = plan.reduce((sum, a) => sum + a.bytes, 0);
+            let completed = 0;
+            let lastBucket = -1;
+
+            emit({ type: OUT.MODEL_STATUS, id: 'photo', state: 'downloading', loaded: 0, total });
+            const cache = await openModelCache(deps.cachesImpl);
+
+            for (const asset of plan) {
+                const bytes = await loadModelBytes(asset.url, {
+                    fetchImpl: deps.fetchImpl,
+                    cache,
+                    onProgress: (loaded) => {
+                        const overall = completed + Math.min(loaded, asset.bytes);
+                        const bucket = Math.floor((overall / total) * 50); // 2% steps
+                        if (bucket !== lastBucket) {
+                            lastBucket = bucket;
+                            emit({
+                                type: OUT.MODEL_STATUS,
+                                id: 'photo',
+                                state: 'downloading',
+                                loaded: overall,
+                                total,
+                            });
+                        }
+                    },
+                });
+
+                await verifyModelBytes(
+                    bytes,
+                    { id: asset.id, bytes: asset.bytes, sha256: asset.sha256 },
+                    deps.subtle ?? globalThis.crypto?.subtle
+                );
+                if (asset.modelId) {
+                    state.models[asset.modelId] = { row: asset.row, bytes };
+                    log.info('model', `${asset.id} ready (${bytes.length} bytes)`);
+                } else {
+                    log.info('model', `${asset.id} cached (${bytes.length} bytes)`);
+                }
+                completed += asset.bytes;
+            }
+
+            state.prepared = true;
+            log.info('model', `photo mode ready (${total} bytes prepared)`);
+            emit({ type: OUT.MODEL_STATUS, id: 'photo', state: 'ready', loaded: total, total });
         },
 
         async [IN.DOWNLOAD_MODEL](msg) {

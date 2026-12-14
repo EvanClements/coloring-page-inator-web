@@ -541,3 +541,66 @@ test('export returns a real PNG after a render', async () => {
 
     rt.dispose();
 });
+
+test('prepare downloads every photo asset and reports combined progress', async () => {
+    const { scope, byType } = fakeScope();
+    const { createHash } = await import('node:crypto');
+    const payloads = { a: new Uint8Array([1, 2, 3, 4]), b: new Uint8Array([5, 6, 7, 8]) };
+    const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+    const rt = createRuntime(scope, {
+        photoAssets: () => [
+            { id: 'wasm', url: 'https://x/a', bytes: 4, sha256: sha(payloads.a) },
+            { id: 'segmenter', url: 'https://x/b', bytes: 4, sha256: sha(payloads.b), modelId: 'm1', row: { id: 'm1' } },
+        ],
+        fetchImpl: async (url) => {
+            const bytes = url.endsWith('/a') ? payloads.a : payloads.b;
+            return new Response(new ReadableStream({
+                start(controller) {
+                    controller.enqueue(bytes);
+                    controller.close();
+                },
+            }));
+        },
+        subtle: crypto.subtle,
+    });
+
+    await rt.dispatch({ type: IN.PREPARE, route: 'photo' });
+
+    const statuses = byType(OUT.MODEL_STATUS);
+    assert.equal(statuses[0].state, 'downloading');
+    assert.equal(statuses.at(-1).state, 'ready');
+    assert.equal(statuses.at(-1).total, 8, 'total covers every asset, not just the model');
+    assert.equal(rt.state.prepared, true);
+    assert.equal(rt.state.models.m1.bytes.length, 4);
+    assert.deepEqual(byType(OUT.ERROR), []);
+
+    rt.dispose();
+});
+
+test('prepare refuses an asset whose hash does not match', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope, {
+        photoAssets: () => [
+            { id: 'wasm', url: 'https://x/a', bytes: 4, sha256: '0'.repeat(64) },
+        ],
+        fetchImpl: async () =>
+            new Response(new ReadableStream({
+                start(controller) {
+                    controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+                    controller.close();
+                },
+            })),
+        subtle: crypto.subtle,
+    });
+
+    await rt.dispatch({ type: IN.PREPARE, route: 'photo' });
+
+    const errors = byType(OUT.ERROR);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /failed its hash check/);
+    assert.equal(byType(OUT.MODEL_STATUS).some((m) => m.state === 'ready'), false);
+    assert.equal(rt.state.prepared, undefined);
+
+    rt.dispose();
+});

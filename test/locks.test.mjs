@@ -118,3 +118,15 @@ test('deps.lock.json pins the wasm build that the webgpu bundle actually loads',
     assert.ok(names.includes(ORT_GLUE_FILE), `must pin ${ORT_GLUE_FILE}`);
     assert.ok(!names.some((n) => /jsep\.wasm$/.test(n)), 'the jsep build is not what the webgpu bundle loads');
 });
+
+test('ORT wasm pin constants agree with deps.lock.json', async () => {
+    const lock = await readLock('deps.lock.json');
+    const { ORT_WASM_FILE, ORT_WASM_BYTES, ORT_WASM_SHA256, ORT_GLUE_FILE } = await import('../pipeline/ort-env.js');
+
+    const wasm = (lock.files ?? []).find((f) => f.path === ORT_WASM_FILE);
+    const glue = (lock.files ?? []).find((f) => f.path === ORT_GLUE_FILE);
+    assert.ok(wasm, 'ort-env must name the wasm that deps.lock pins');
+    assert.ok(glue, 'ort-env must name the glue that deps.lock pins');
+    assert.equal(ORT_WASM_BYTES, wasm.bytes);
+    assert.equal(ORT_WASM_SHA256, wasm.sha256);
+});

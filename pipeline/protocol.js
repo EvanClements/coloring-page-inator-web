@@ -16,6 +16,7 @@ export const IN = Object.freeze({
     INGEST: 'ingest',
     RENDER: 'render',
     DOWNLOAD_MODEL: 'download-model',
+    PREPARE: 'prepare',
     DIAGNOSTICS: 'diagnostics',
     EXPORT: 'export',
     COMPARE: 'compare',
@@ -96,6 +97,11 @@ export function validateInbound(raw) {
         case IN.DIAGNOSTICS:
         case IN.EXPORT:
             return { type };
+
+        case IN.PREPARE:
+            // Only the photo route needs assets; accept it explicitly so a typo
+            // is rejected rather than silently preparing the wrong thing.
+            return { type, route: requireEnum(raw.route ?? 'photo', ['photo'], 'route', type) };
 
         case IN.INGEST: {
             const { blob } = raw;

@@ -20,6 +20,7 @@ test('protocol vocabulary matches the spec', () => {
         'export',
         'ingest',
         'init',
+        'prepare',
         'render',
     ]);
     assert.deepEqual(Object.values(OUT).sort(), [
@@ -162,4 +163,10 @@ test('render accepts an optional preview size, but only as a pair', () => {
 test('export is a recognised, payload-free message', () => {
     assert.deepEqual(validateInbound({ type: 'export' }), { type: 'export' });
     assert.ok(Object.values(OUT).includes('export'), 'the reply type must exist too');
+});
+
+test('prepare is photo-only and defaults to it', () => {
+    assert.deepEqual(validateInbound({ type: 'prepare' }), { type: 'prepare', route: 'photo' });
+    assert.deepEqual(validateInbound({ type: 'prepare', route: 'photo' }), { type: 'prepare', route: 'photo' });
+    assert.throws(() => validateInbound({ type: 'prepare', route: 'flat' }), /route must be one of photo/);
 });

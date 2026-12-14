@@ -27,6 +27,9 @@
  */
 export const ORT_WASM_FILE = 'ort-wasm-simd-threaded.asyncify.wasm';
 export const ORT_GLUE_FILE = 'ort-wasm-simd-threaded.asyncify.mjs';
+// Mirrored from deps.lock.json; test/locks.test.mjs asserts they agree.
+export const ORT_WASM_BYTES = 28747738;
+export const ORT_WASM_SHA256 = 'ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec';
 
 export function configureOrt(
     ort,

@@ -60,6 +60,7 @@ let state = {
     modelReady: false,
     busy: false,
     lastResult: null,
+    downloading: false,
 };
 
 let renderTimer = null;
@@ -103,8 +104,13 @@ function syncControls() {
     const needsModel = route === 'photo' && !modelReady;
     el.modelRow.hidden = !needsModel;
     el.modelNote.textContent = needsModel
-        ? `${formatBytes(MODEL_BYTES + RUNTIME_BYTES)} one-time (model + runtime), cached after`
+        ? `${formatBytes(MODEL_BYTES + RUNTIME_BYTES)} one-time download, cached after`
         : '';
+    // Only reset the label when a download is not in flight, otherwise every
+    // progress tick would overwrite "Downloading… N%" with the idle text.
+    if (needsModel && !state.downloading) {
+        el.downloadModel.textContent = `Download photo mode (${formatBytes(MODEL_BYTES + RUNTIME_BYTES)})`;
+    }
 
     // The density slider must not offer values the route cannot produce: flat
     // ink *is* region boundaries, so its ceiling is far lower than photo's.
@@ -229,6 +235,8 @@ function handleWorkerMessage(event) {
 
         case 'error':
             appendLog(`ERROR [${msg.stage}] ${msg.message}`, 'error');
+            state.downloading = false;
+            el.downloadModel.disabled = false;
             if (pendingExport) {
                 const { reject } = pendingExport;
                 pendingExport = null;
@@ -245,15 +253,19 @@ function handleWorkerMessage(event) {
 
 function handleModelStatus(msg) {
     if (msg.state === 'downloading') {
+        state.downloading = true;
         const pct = msg.total ? Math.round((msg.loaded / msg.total) * 100) : 0;
         el.downloadModel.textContent = `Downloading… ${pct}%`;
         setState('model-downloading', describeStorage(null, msg));
     } else if (msg.state === 'ready') {
+        state.downloading = false;
         state.modelReady = true;
         el.downloadModel.textContent = 'Model ready';
         setState('done');
         requestRender();
     } else if (msg.state === 'error') {
+        state.downloading = false;
+        el.downloadModel.disabled = false;
         el.downloadModel.textContent = 'Download failed — retry';
         setState('error', 'model download failed');
     }
@@ -294,7 +306,9 @@ function showResult(msg) {
 function requestModelDownload() {
     el.downloadModel.disabled = true;
     setState('model-downloading', 'starting…');
-    worker.postMessage({ type: 'download-model', id: MODEL_ID });
+    // One gate for everything photo mode needs: segmenter, line model, and the
+    // ORT wasm. Initial setup is slower; every later render is cached.
+    worker.postMessage({ type: 'prepare', route: 'photo' });
 }
 
 function toggleRoute(route) {
