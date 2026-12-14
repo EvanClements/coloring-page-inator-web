@@ -10,6 +10,14 @@
 import { createLog, mergeLogs, formatEntry, envSnapshot } from './pipeline/diagnostics.js';
 import { requestPersistence, storageEstimate, describeStorage, formatBytes } from './pipeline/storage.js';
 import { PRINT } from './pipeline/constants.js';
+import {
+    loadPreference,
+    savePreference,
+    resolveForceProvider,
+    markWebgpuAttempt,
+    clearWebgpuAttempt,
+    hadWebgpuCrash,
+} from './pipeline/backend-pref.js';
 
 const el = {
     file: document.getElementById('file'),
@@ -54,7 +62,9 @@ const WORKER_LOG_CAP = 512;
 
 let worker = null;
 let persistenceAsked = false;
+let backendPreference = 'wasm';
 let state = {
+    provider: null,
     route: 'flat',
     hasIngest: false,
     modelReady: false,
@@ -190,6 +200,12 @@ function requestRender() {
     const boxW = Math.round(Math.min(window.innerWidth, 900) * dpr);
     const boxH = Math.round(Math.max(320, window.innerHeight * 0.8) * dpr);
 
+    // The marker lets the next boot tell a tab kill from an ordinary failure:
+    // it is cleared only when a result comes back.
+    if (state.route === 'photo' && state.provider === 'webgpu') {
+        markWebgpuAttempt(localStorage);
+    }
+
     setState(state.route === 'photo' ? 'rendering-photo' : 'rendering-flat');
     worker.postMessage({
         type: 'render',
@@ -221,9 +237,10 @@ function handleWorkerMessage(event) {
 
     switch (msg.type) {
         case 'backend':
+            state.provider = msg.provider;
             el.backend.textContent = `${msg.provider}${msg.f16 ? ' + f16' : ''}`;
             el.backend.className = msg.provider;
-            if (msg.provider === 'wasm') local.warn('backend', 'running on WASM');
+            if (msg.provider === 'wasm') local.info('backend', `running on WASM (preference: ${backendPreference})`);
             break;
 
         case 'progress':
@@ -310,6 +327,8 @@ function handleModelStatus(msg) {
 function showResult(msg) {
     const meta = msg.meta ?? {};
     state.lastResult = meta;
+    // A render completed, so the previous WebGPU attempt did not crash.
+    if (state.provider === 'webgpu') clearWebgpuAttempt(localStorage);
 
     if (msg.previewBitmap) {
         const bmp = msg.previewBitmap;
@@ -497,16 +516,35 @@ function boot() {
     trace = [];
     recordTrace('boot');
 
+    // 1. An explicit ?ep= wins and is remembered.
+    const ep = new URLSearchParams(location.search).get('ep');
+    if (ep === 'wasm' || ep === 'webgpu') {
+        savePreference(localStorage, ep);
+        local.info('backend', `preference set to ${ep} from the URL`);
+    }
+
+    // 2. Finding an un-cleared attempt marker means the previous session died
+    //    during a WebGPU render, so stop choosing it.
+    if (hadWebgpuCrash(localStorage)) {
+        savePreference(localStorage, 'wasm');
+        local.warn(
+            'backend',
+            'previous session ended during a WebGPU render; switched to WASM. ' +
+                'Append ?ep=webgpu to the URL to opt back in.'
+        );
+    }
+
+    backendPreference = loadPreference(localStorage);
+
     worker = new Worker('./worker.js', { type: 'module' });
     worker.onmessage = handleWorkerMessage;
     worker.onerror = (event) => {
         appendLog(`worker failed: ${event.message}`, 'error');
         setState('error', 'worker failed to start');
     };
-    const ep = new URLSearchParams(location.search).get('ep');
-    // Diagnostic escape hatch: `?ep=wasm` forces the CPU provider, which
-    // separates "the WebGPU EP crashed" from "the tab ran out of memory".
-    worker.postMessage(ep === 'wasm' || ep === 'webgpu' ? { type: 'init', forceProvider: ep } : { type: 'init' });
+    const forceProvider = resolveForceProvider(backendPreference);
+    worker.postMessage(forceProvider ? { type: 'init', forceProvider } : { type: 'init' });
+    local.info('backend', `backend preference: ${backendPreference}`);
     local.info('lifecycle', 'worker booted');
 }
 

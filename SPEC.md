@@ -48,8 +48,10 @@ Rationale: model initialisation is expensive and must not be repeated; keeping o
 
 ### 2.2 Execution providers
 
-- **Primary: WebGPU.** Requires importing the WebGPU entry point — see §3.1. Importing the default bundle silently yields no WebGPU provider; this is the single most common integration failure.
-- **Fallback: WASM.** Slower by an order of magnitude on this model class, but functional. Surfaced to the user as an explicit "slow mode" state rather than a silent degradation.
+- **WASM is the default.** Not by preference — by measurement. On the reference device (iPhone 13 Pro Max, iOS 27.0.1, Safari, WebGPU + `shader-f16` present) the WebGPU execution provider **terminated the tab** during a photo render, with no catchable error; the WASM provider completed the same render. A first-run crash is a far worse experience than a slower first run.
+- **WebGPU is opt-in** via `?ep=webgpu` (persisted). Opting in without an adapter falls back to WASM with a reason.
+- **Crash-loop protection.** Before a WebGPU-backed render a marker is written to `localStorage` and cleared when a result comes back. Finding it at boot means the previous session died during that render, so the preference is automatically forced back to WASM and the log says why.
+- **WebGPU entry point, when used.** Requires importing the WebGPU bundle and the asyncify wasm + glue it actually loads (§9.3). Importing the default bundle silently yields no WebGPU provider.
 - `ort.env.wasm.proxy` **must not** be used: it is incompatible with the WebGPU provider (GPU buffers are not transferable). The app owns its own Worker, which is the supported pattern.
 - Threaded WASM SIMD requires `crossOriginIsolated` (COOP/COEP response headers). Optional: single-threaded WASM works without them. The host SHOULD send the headers; the app MUST work without them.
 

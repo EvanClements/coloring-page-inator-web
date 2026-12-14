@@ -15,6 +15,7 @@
     "./icons/icon-512.png",
     "./index.html",
     "./manifest.webmanifest",
+    "./pipeline/backend-pref.js",
     "./pipeline/backend.js",
     "./pipeline/colour.js",
     "./pipeline/constants.js",
@@ -51,7 +52,7 @@
  * offline. The difference is only *when* it is fetched.
  */
 
-const VERSION = '67c3be32439a';
+const VERSION = 'c75ae61f11ac';
 const CACHE = `cpi-${VERSION}`;
 const PRECACHE = [
     "./app.js",
@@ -60,6 +61,7 @@ const PRECACHE = [
     "./icons/icon-512.png",
     "./index.html",
     "./manifest.webmanifest",
+    "./pipeline/backend-pref.js",
     "./pipeline/backend.js",
     "./pipeline/colour.js",
     "./pipeline/constants.js",
