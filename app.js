@@ -75,6 +75,8 @@ let pendingExport = null;
 const TRACE_KEY = 'cpi-trace-v1';
 const TRACE_LIMIT = 80;
 let trace = [];
+/** Previous session's trace, kept so copyDiagnostics can include it. */
+let restoredTrace = [];
 
 function loadTrace() {
     try {
@@ -437,6 +439,14 @@ async function copyDiagnostics() {
     const lines = [
         'coloring-page-inator-web — diagnostics',
         `generated: ${new Date().toISOString()}`,
+        ...(restoredTrace.length
+            ? [
+                  `previous session trace: ${restoredTrace.length} line(s) — `
+                      + 'if the reload was not deliberate, this is where it stopped:',
+                  ...restoredTrace,
+                  '--- end previous session trace ---',
+              ]
+            : ['previous session trace: none']),
         ...Object.entries(env).map(([k, v]) => `${k}: ${v === undefined ? '-' : String(v)}`),
         `route: ${state.route} paper: ${el.paper.value} density: ${el.density.value}% thickness: ${el.thickness.value}`,
         `modelReady: ${state.modelReady}`,
@@ -477,6 +487,7 @@ function syncLabels() {
 
 function boot() {
     const previous = loadTrace();
+    restoredTrace = previous;
     if (previous.length) {
         appendLog('--- previous session trace (restored; if you did not reload on purpose, '
             + 'the previous session was terminated) ---', 'warn');
