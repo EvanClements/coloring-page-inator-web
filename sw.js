@@ -20,7 +20,10 @@
     "./pipeline/constants.js",
     "./pipeline/diagnostics.js",
     "./pipeline/edt.js",
+    "./pipeline/model-store.js",
+    "./pipeline/ort-env.js",
     "./pipeline/protocol.js",
+    "./pipeline/segmenters.js",
     "./pipeline/stage1-ingest.js",
     "./pipeline/stage4-flat.js",
     "./pipeline/stage5-print.js",
@@ -45,7 +48,7 @@
  * offline. The difference is only *when* it is fetched.
  */
 
-const VERSION = '714d4339f68a';
+const VERSION = '2d719dcca586';
 const CACHE = `cpi-${VERSION}`;
 const PRECACHE = [
     "./app.js",
@@ -59,7 +62,10 @@ const PRECACHE = [
     "./pipeline/constants.js",
     "./pipeline/diagnostics.js",
     "./pipeline/edt.js",
+    "./pipeline/model-store.js",
+    "./pipeline/ort-env.js",
     "./pipeline/protocol.js",
+    "./pipeline/segmenters.js",
     "./pipeline/stage1-ingest.js",
     "./pipeline/stage4-flat.js",
     "./pipeline/stage5-print.js",

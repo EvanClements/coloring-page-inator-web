@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { createRuntime } from '../pipeline/worker-runtime.js';
 import { IN, OUT } from '../pipeline/protocol.js';
+import { getSegmenter } from '../pipeline/segmenters.js';
 
 function fakeScope({ gpu, adapter = null } = {}) {
     const messages = [];
@@ -200,18 +201,86 @@ test('render defaults to the flat route and its ink target', async () => {
     rt.dispose();
 });
 
-test('download-model is a declared stub, not a silent no-op', async () => {
+function hexToBytes(hex) {
+    const out = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    return out;
+}
+
+test('download-model reports progress and marks the model ready', async () => {
     const { scope, byType } = fakeScope();
-    const rt = createRuntime(scope);
+    const row = getSegmenter('ormbg-uint8');
+    const zeros = new Uint8Array(row.bytes); // 44 MB, matching the lock
+
+    const rt = createRuntime(scope, {
+        fetchImpl: async () =>
+            new Response(
+                new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(zeros);
+                        controller.close();
+                    },
+                }),
+                { headers: { 'content-length': String(row.bytes) } }
+            ),
+        // The pin's digest, so verification passes without hashing 44 MB.
+        subtle: { digest: async () => hexToBytes(row.sha256).buffer },
+    });
+
+    await rt.dispatch({ type: IN.DOWNLOAD_MODEL, id: row.id });
+
+    const statuses = byType(OUT.MODEL_STATUS);
+    assert.ok(statuses.length >= 2, 'expected a downloading state and a ready state');
+    assert.equal(statuses[0].state, 'downloading');
+    assert.equal(statuses.at(-1).state, 'ready');
+    assert.equal(statuses.at(-1).id, row.id);
+
+    assert.ok(rt.state.models[row.id], 'the model bytes must be retained');
+    assert.equal(rt.state.models[row.id].bytes.length, row.bytes);
+
+    const verified = byType(OUT.LOG).find((m) => /sha256 verified/.test(m.message));
+    assert.ok(verified, 'verification should be logged');
+    assert.deepEqual(byType(OUT.ERROR), []);
+
+    rt.dispose();
+});
+
+test('download-model refuses a wrong-sized model and reports it', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope, {
+        fetchImpl: async () =>
+            new Response(new ReadableStream({
+                start(controller) {
+                    controller.enqueue(new Uint8Array(10));
+                    controller.close();
+                },
+            })),
+    });
 
     await rt.dispatch({ type: IN.DOWNLOAD_MODEL, id: 'ormbg-uint8' });
 
-    assert.deepEqual(byType(OUT.MODEL_STATUS)[0], {
-        type: 'model-status',
-        id: 'ormbg-uint8',
-        state: 'absent',
-    });
-    assert.match(byType(OUT.LOG)[0].message, /not implemented yet/);
+    const errors = byType(OUT.ERROR);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /is 10 bytes, expected/);
+    assert.equal(
+        byType(OUT.MODEL_STATUS).some((m) => m.state === 'ready'),
+        false,
+        'a partial download must never reach ready'
+    );
+    assert.equal(rt.state.models['ormbg-uint8'], undefined);
+
+    rt.dispose();
+});
+
+test('download-model rejects an unknown id', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope);
+
+    await rt.dispatch({ type: IN.DOWNLOAD_MODEL, id: 'not-a-model' });
+
+    const errors = byType(OUT.ERROR);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /unknown segmenter/);
 
     rt.dispose();
 });

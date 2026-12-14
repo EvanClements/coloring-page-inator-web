@@ -11,6 +11,22 @@
 import { createRuntime } from './pipeline/worker-runtime.js';
 
 const runtime = createRuntime(self, {
+    // Dynamic import on purpose: if vendor/ has not been populated the Worker
+    // must still boot so the flat route works. ORT is only needed for the photo
+    // route.
+    ortLoader: () => import('./vendor/ort/ort.webgpu.bundle.min.mjs'),
+
+    // The .bundle build inlines the glue, so only the .wasm is fetched — and it
+    // must be told where from.
+    ortBaseUrl: new URL('./vendor/ort/', self.location.href).href,
+
+    // Real fetch/caches for model delivery; injected so the runtime stays
+    // testable.
+    fetchImpl: (...args) => fetch(...args),
+    cachesImpl: globalThis.caches,
+    modelBaseUrl: new URL('./', self.location.href).href,
+    subtle: globalThis.crypto?.subtle,
+
     platform: {
         // SPEC §3.1: orientation is applied unconditionally, because phone
         // photos are stored landscape with an EXIF tag.

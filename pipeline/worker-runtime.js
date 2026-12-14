@@ -16,6 +16,9 @@ import { probeBackend, describeBackend } from './backend.js';
 import { ingestBlob } from './stage1-ingest.js';
 import { rasterizePrint } from './stage5-print.js';
 import { buildFlatLineMap } from './stage4-flat.js';
+import { configureOrt, providerList, describeOrt } from './ort-env.js';
+import { getSegmenter, modelUrl } from './segmenters.js';
+import { loadModelBytes, openModelCache, verifyModelBytes } from './model-store.js';
 import { areaAveragePreview, fitPreviewSize } from './stage6-export.js';
 import { DIAGNOSTICS, PRINT } from './constants.js';
 import { IN, OUT, ProtocolError, validateInbound } from './protocol.js';
@@ -34,6 +37,8 @@ export function createRuntime(scope, deps = {}) {
         ingest: null,
         // route -> { data: Float32Array, w, h }
         lineMaps: { flat: null, photo: null },
+        ort: null,
+        models: {},
         selected: null,
     };
 
@@ -82,6 +87,27 @@ export function createRuntime(scope, deps = {}) {
 
             log.info('backend', describeBackend(backend), { ...backend });
             emit({ type: OUT.BACKEND, provider: backend.provider, f16: backend.f16 });
+
+            if (deps.ortLoader) {
+                try {
+                    const ort = await deps.ortLoader();
+                    // 1 thread: multi-threaded WASM needs COOP/COEP, which the
+                    // static host cannot send (SPEC §2.2).
+                    configureOrt(ort, { baseUrl: deps.ortBaseUrl, threads: 1 });
+                    state.ort = ort;
+                    log.info(
+                        'backend',
+                        `${describeOrt(ort)} loaded; provider order ${providerList(backend).join(' > ')}`
+                    );
+                } catch (err) {
+                    // The flat route needs no runtime, so a missing or broken
+                    // ORT must not take the whole app down.
+                    log.warn(
+                        'backend',
+                        `onnxruntime-web unavailable (${err?.message ?? err}); flat route still works`
+                    );
+                }
+            }
 
             if (backend.provider === 'wasm') {
                 log.warn(
@@ -220,8 +246,46 @@ export function createRuntime(scope, deps = {}) {
         },
 
         async [IN.DOWNLOAD_MODEL](msg) {
-            log.warn('model', `download-model('${msg.id}') is not implemented yet`);
-            emit({ type: OUT.MODEL_STATUS, id: msg.id, state: 'absent' });
+            const row = getSegmenter(msg.id);
+            const url = modelUrl(row, deps.modelBaseUrl ?? './');
+
+            emit({ type: OUT.MODEL_STATUS, id: row.id, state: 'downloading', loaded: 0, total: row.bytes });
+
+            const cache = await openModelCache(deps.cachesImpl);
+            let lastBucket = -1;
+            const bytes = await loadModelBytes(url, {
+                fetchImpl: deps.fetchImpl,
+                cache,
+                onProgress: (loaded, total) => {
+                    const pct = total ? Math.floor((loaded / total) * 100) : 0;
+                    const bucket = Math.floor(pct / 5);
+                    if (bucket !== lastBucket) {
+                        lastBucket = bucket;
+                        emit({
+                            type: OUT.MODEL_STATUS,
+                            id: row.id,
+                            state: 'downloading',
+                            loaded,
+                            total: total ?? row.bytes,
+                        });
+                    }
+                },
+            });
+
+            const subtle = deps.subtle ?? globalThis.crypto?.subtle;
+            const check = await verifyModelBytes(bytes, row, subtle);
+            if (check.verified) log.info('model', `${row.id}: sha256 verified`);
+            else log.warn('model', 'crypto.subtle unavailable; model accepted on length alone');
+
+            state.models[row.id] = { row, bytes };
+            log.info('model', `${row.id} ready (${bytes.length} bytes)`);
+            emit({
+                type: OUT.MODEL_STATUS,
+                id: row.id,
+                state: 'ready',
+                loaded: bytes.length,
+                total: row.bytes,
+            });
         },
 
         async [IN.DIAGNOSTICS]() {
