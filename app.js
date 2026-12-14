@@ -9,6 +9,7 @@
  */
 import { createLog, mergeLogs, formatEntry, envSnapshot } from './pipeline/diagnostics.js';
 import { requestPersistence, storageEstimate, describeStorage, formatBytes } from './pipeline/storage.js';
+import { PRINT } from './pipeline/constants.js';
 
 const el = {
     file: document.getElementById('file'),
@@ -34,15 +35,18 @@ const el = {
     orientationNote: document.getElementById('orientationNote'),
 };
 
-/** Per-route defaults, in percent of ink coverage (SPEC §7.2). */
+/** Per-route copy. Numeric defaults and bounds come from PRINT (SPEC §7.2). */
 const ROUTE_DEFAULTS = {
-    flat: { density: 4, label: 'Flat: colour regions as outlines. No model, instant.' },
-    photo: { density: 7, label: 'Photo: subject mask, then edge drawing. Needs the model.' },
+    flat: { label: 'Flat: colour regions as outlines. No model, instant.' },
+    photo: { label: 'Photo: subject mask, then edge drawing. Needs the model.' },
 };
 
 const MODEL_ID = 'ormbg-uint8';
 // Mirrors pipeline/segmenters.js; only used for pre-download copy.
 const MODEL_BYTES = 44315205;
+// First photo render also pulls the asyncify wasm and the line model; both are
+// runtime-cached on first fetch rather than precached at install.
+const RUNTIME_BYTES = 28747738 + 17193338;
 
 const local = createLog({ capacity: 512 });
 let workerEntries = [];
@@ -98,7 +102,15 @@ function syncControls() {
 
     const needsModel = route === 'photo' && !modelReady;
     el.modelRow.hidden = !needsModel;
-    el.modelNote.textContent = needsModel ? `${formatBytes(MODEL_BYTES)} — one-time download` : '';
+    el.modelNote.textContent = needsModel
+        ? `${formatBytes(MODEL_BYTES + RUNTIME_BYTES)} one-time (model + runtime), cached after`
+        : '';
+
+    // The density slider must not offer values the route cannot produce: flat
+    // ink *is* region boundaries, so its ceiling is far lower than photo's.
+    const range = PRINT.inkTargetRange[route];
+    el.density.min = String(range[0] * 100);
+    el.density.max = String(range[1] * 100);
 
     const ready = hasIngest && !busy && !needsModel;
     for (const node of [el.density, el.thickness, el.paper, el.routeFlat, el.routePhoto]) {
@@ -288,9 +300,9 @@ function requestModelDownload() {
 function toggleRoute(route) {
     if (state.route === route) return;
     state.route = route;
-    // Give the new route its own density default: flat ink is region boundaries
-    // and occupies far less of the page than photo line work.
-    el.density.value = String(ROUTE_DEFAULTS[route].density);
+    // Give the new route its own density default, and its own slider bounds.
+    el.density.value = String(PRINT.inkTarget[route] * 100);
+    syncControls();
     syncLabels();
     if (route === 'photo' && !state.modelReady) {
         setState('model-required');
@@ -446,7 +458,8 @@ el.thickness.addEventListener('input', () => {
     scheduleRender();
 });
 
-el.density.value = String(ROUTE_DEFAULTS.flat.density);
+el.density.value = String(PRINT.inkTarget.flat * 100);
+syncControls();
 syncLabels();
 syncControls();
 setState('idle');

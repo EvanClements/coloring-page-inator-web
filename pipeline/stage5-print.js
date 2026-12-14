@@ -178,12 +178,17 @@ export function thresholdByCoverage(linePage, pageW, rect, target) {
         }
     }
 
+    // The most ink this map could ever yield: everything that is not pure
+    // paper. When the target exceeds it there is no threshold that reaches it.
+    const maxCoverage = (total - hist[255]) / total;
+
     return {
         binarized,
         threshold: cutoff,
         coverage: inkPixels / total,
         unreachable,
         inkPixels,
+        maxCoverage,
     };
 }
 
@@ -343,8 +348,9 @@ export function rasterizePrint({
     if (thresholds.unreachable) {
         logger?.warn?.(
             'stage',
-            `ink target ${density} unreachable; the line map has too little ink. ` +
-                `Page will be sparser than requested.`
+            `ink target ${(density * 100).toFixed(1)}% unreachable: this line map is at most ` +
+                `${(thresholds.maxCoverage * 100).toFixed(1)}% non-paper, so the page will be ` +
+                `sparser than requested (${(thresholds.coverage * 100).toFixed(1)}%).`
         );
     }
 

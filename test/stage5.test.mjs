@@ -379,3 +379,28 @@ test('a landscape source yields a landscape page end to end', () => {
     assert.equal(result.layout.pageW, 3300);
     assert.equal(result.layout.pageH, 2550);
 });
+
+test('unreachable targets report the achievable coverage', () => {
+    // 10x10 page: exactly 10 pixels are non-paper, so the ceiling is 10%.
+    const w = 10;
+    const h = 10;
+    const linePage = new Uint8Array(w * h).fill(255);
+    for (let i = 0; i < 10; i++) linePage[i] = 0;
+
+    const out = thresholdByCoverage(linePage, w, rect(0, 0, w, h), 0.4);
+
+    assert.equal(out.unreachable, true);
+    assert.ok(Math.abs(out.maxCoverage - 0.1) < 1e-9, `maxCoverage was ${out.maxCoverage}`);
+    assert.ok(Math.abs(out.coverage - 0.1) < 1e-9, 'all non-paper pixels become ink');
+});
+
+test('a reachable target is not reported as unreachable', () => {
+    const w = 10;
+    const h = 10;
+    const linePage = new Uint8Array(w * h).fill(255);
+    for (let i = 0; i < 10; i++) linePage[i] = 0;
+
+    const out = thresholdByCoverage(linePage, w, rect(0, 0, w, h), 0.05);
+    assert.equal(out.unreachable, false);
+    assert.ok(Math.abs(out.maxCoverage - 0.1) < 1e-9);
+});
