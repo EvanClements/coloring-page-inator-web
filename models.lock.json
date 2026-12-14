@@ -1,0 +1,24 @@
+{
+  "$schema_version": 1,
+  "_comment": [
+    "Pinned model artifacts. Source of truth for `scripts/vendor-deps.mjs`.",
+    "Pinned by commit SHA, never by branch: a branch can be force-pushed, a SHA cannot.",
+    "sha256 comes from Hugging Face's `x-linked-etag` response header (the LFS content hash), not from guesswork.",
+    "To bump deliberately: edit revision + bytes + sha256 together, then run the dev comparison harness before committing."
+  ],
+  "models": {
+    "ormbg-uint8": {
+      "registry_id": "ormbg-uint8",
+      "repo": "onnx-community/ormbg-ONNX",
+      "revision": "034e2d884afbab897e10e78fc5bb566b29533fd6",
+      "file": "onnx/model_uint8.onnx",
+      "dest": "models/ormbg-uint8.onnx",
+      "bytes": 44315205,
+      "sha256": "ffbcae62a7b675d616e64cb392ee028786c4cf74f83596590fba13733ef00171",
+      "license": "Apache-2.0",
+      "input_edge": 1024,
+      "preprocess": "unit",
+      "output_activation": "sigmoid"
+    }
+  }
+}

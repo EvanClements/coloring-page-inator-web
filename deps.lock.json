@@ -1,0 +1,29 @@
+{
+  "$schema_version": 1,
+  "_comment": [
+    "Pinned runtime files. Source of truth for `scripts/vendor-deps.mjs`.",
+    "The `.bundle` build is deliberate: it inlines the emscripten glue, which avoids",
+    "ORT's dynamic import() of a sibling .mjs -- that has no valid base URL in some",
+    "contexts (notably service workers and sandboxed workers).",
+    "Only the JSEP wasm is vendored. It powers the WebGPU EP and still provides the",
+    "plain 'wasm' EP as a fallback, so a second (smaller, non-JSEP) wasm would buy",
+    "nothing but 14.85 MB of extra precache."
+  ],
+  "package": "onnxruntime-web",
+  "version": "1.31.1",
+  "url_template": "https://cdn.jsdelivr.net/npm/onnxruntime-web@{version}/dist/{path}",
+  "files": [
+    {
+      "path": "ort.webgpu.bundle.min.mjs",
+      "dest": "ort/ort.webgpu.bundle.min.mjs",
+      "bytes": 122491,
+      "sha256": "c90275ffcd0e74e8929f527840ce9339399bfd45f11a74887e4b81a893907b70"
+    },
+    {
+      "path": "ort-wasm-simd-threaded.jsep.wasm",
+      "dest": "ort/ort-wasm-simd-threaded.jsep.wasm",
+      "bytes": 29520971,
+      "sha256": "5ab8361783822d02a57d1e97cf2514bceb451a628f2b29ae0d7b6e618201ff8f"
+    }
+  ]
+}
