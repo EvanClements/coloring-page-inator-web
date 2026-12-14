@@ -52,7 +52,7 @@ Closing an item means `- [x]` **and** a completion date in the text.
 
 - [ ] [B9] **Service worker and cache manifest** — `sw.js` with a generated precache manifest, versioned by content hash; `scripts/gen-sw-manifest.mjs` regenerates it from an explicit file list. `manifest.webmanifest` with `display: standalone`, `start_url`, theme colour. (§6, §9.1)
 - [ ] [B9] **Storage handling** — request `navigator.storage.persist()` on first model download; surface `navigator.storage.estimate()` beside download progress; state plainly that an installed PWA gets its own storage container, so the model is fetched once per container. (§6)
-- [ ] [B10] **Deploy workflow and first device-reachable deploy** — `.github/workflows/deploy.yml` (vendor → gen manifest → deploy, excluding `dev.*`, `test/`, `scripts/`, `*.lock.json`). Static host with HTTPS and COOP/COEP. A real deploy is required before anything can be exercised on the phone. (§6, §9.4)
+- [ ] [B10] **Deploy workflow and first device-reachable deploy** — GitHub Pages is already enabled and serving `main /` over **enforced HTTPS** at `https://evanclements.github.io/coloring-page-inator-web/`, which satisfies the secure-context requirement for WebGPU, service workers and share. Gaps to close: it is `build_type: legacy`, so it cannot exclude `dev.*`, `test/`, `scripts/`, `*.lock.json` as §9.4 requires — switch to Actions-based deployment; and Pages cannot send COOP/COEP headers, so the WASM fallback there is single-threaded only (acceptable: §2.2 already makes threading optional, and WebGPU is the primary path). (§6, §9.4)
 
 ## Flat route (first complete end-to-end page, zero model download)
 
