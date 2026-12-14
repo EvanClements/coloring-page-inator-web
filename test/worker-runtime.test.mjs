@@ -172,13 +172,15 @@ test('render emits progress and an explicitly-stubbed result', async () => {
     const { scope, byType } = fakeScope();
     const rt = createRuntime(scope, { platform: fakePlatform() });
 
-    await rt.dispatch({ type: IN.RENDER, route: 'photo', paper: 'a4', density: 0.09, thickness: 6 });
+    // Route 'flat' with no cached line map: the stub path. (Photo now attempts
+    // Stage 3 and requires an ingest plus a downloaded model.)
+    await rt.dispatch({ type: IN.RENDER, route: 'flat', paper: 'a4', density: 0.09, thickness: 6 });
 
     const progress = byType(OUT.PROGRESS).filter((p) => p.stage === 'render').map((p) => p.pct);
     assert.deepEqual(progress, [0, 100]);
 
     const result = byType(OUT.RESULT)[0];
-    assert.equal(result.route, 'photo');
+    assert.equal(result.route, 'flat');
     assert.equal(result.previewBitmap, null);
     assert.equal(result.meta.stub, true, 'a placeholder must never pass as a real page');
     assert.equal(result.meta.paper, 'a4');
@@ -408,13 +410,14 @@ test('render without a line map for the route stays an explicit stub', async () 
     const { scope, byType } = fakeScope();
     const rt = createRuntime(scope, { platform: fakePlatform() });
 
-    rt.state.lineMaps.flat = { data: new Float32Array(4), w: 2, h: 2 };
-    // photo route has no map yet
-    await rt.dispatch({ type: IN.RENDER, route: 'photo' });
+    // flat has a map, but ask for a route with none cached and no model
+    await rt.dispatch({ type: IN.INGEST, blob: { size: 1000 } });
+    rt.state.lineMaps.flat = null;
+    await rt.dispatch({ type: IN.RENDER, route: 'flat' });
 
     const result = byType(OUT.RESULT)[0];
     assert.equal(result.meta.stub, true);
-    assert.match(result.meta.reason, /no photo line map/);
+    assert.match(result.meta.reason, /no flat line map/);
 
     rt.dispose();
 });

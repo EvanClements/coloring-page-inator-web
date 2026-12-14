@@ -25,6 +25,7 @@
     "./pipeline/protocol.js",
     "./pipeline/segmenters.js",
     "./pipeline/stage1-ingest.js",
+    "./pipeline/stage3-photo.js",
     "./pipeline/stage4-flat.js",
     "./pipeline/stage5-print.js",
     "./pipeline/stage6-export.js",
@@ -36,6 +37,7 @@
 ] is fetched during `install`. It is the app shell plus the
  *   ~0.12 MB ORT entry point: small enough that activation is not delayed.
  * - [
+    "./models/line-drawings.onnx",
     "./vendor/models/ormbg-uint8.onnx",
     "./vendor/ort/ort-wasm-simd-threaded.jsep.wasm"
 ] is the 29.5 MB JSEP wasm and the 44 MB model. Prefetching those
@@ -48,7 +50,7 @@
  * offline. The difference is only *when* it is fetched.
  */
 
-const VERSION = '3021e0394ffa';
+const VERSION = '1bc46c7b0332';
 const CACHE = `cpi-${VERSION}`;
 const PRECACHE = [
     "./app.js",
@@ -67,6 +69,7 @@ const PRECACHE = [
     "./pipeline/protocol.js",
     "./pipeline/segmenters.js",
     "./pipeline/stage1-ingest.js",
+    "./pipeline/stage3-photo.js",
     "./pipeline/stage4-flat.js",
     "./pipeline/stage5-print.js",
     "./pipeline/stage6-export.js",
@@ -77,6 +80,7 @@ const PRECACHE = [
     "./worker.js"
 ];
 const RUNTIME = [
+    "./models/line-drawings.onnx",
     "./vendor/models/ormbg-uint8.onnx",
     "./vendor/ort/ort-wasm-simd-threaded.jsep.wasm"
 ];

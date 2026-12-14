@@ -20,5 +20,17 @@
       "preprocess": "unit",
       "output_activation": "sigmoid"
     }
+  },
+  "bundled": {
+    "informative-drawings": {
+      "registry_id": "informative-drawings",
+      "path": "models/line-drawings.onnx",
+      "bytes": 17193338,
+      "sha256": "1fef40b8f7126d827e30fbebccf95ae9b0b391795df926bf9366a821bad4f498",
+      "license": "MIT",
+      "input_edge": "dynamic",
+      "preprocess": "unit",
+      "output_activation": "sigmoid"
+    }
   }
 }

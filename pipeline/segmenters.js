@@ -59,3 +59,23 @@ export function modelUrl(row, baseUrl = './') {
 export function isPermissive(license) {
     return typeof license === 'string' && !/^(a?gpl|.*nc|non-?commercial)/i.test(license.trim());
 }
+
+
+/**
+ * The line extractor (Informative Drawings, MIT). Unlike the segmenter it is
+ * committed in the repository rather than fetched from a Hub, so it has no
+ * repo/revision pin — its integrity is pinned by size + sha256 in
+ * models.lock.json's `bundled` section.
+ *
+ * Input is fully dynamic `[batch,3,H,W]`, so there is no fixed input edge and
+ * no square padding: dimensions are rounded up to a multiple of 32 instead.
+ */
+export const LINE_MODEL = Object.freeze({
+    id: 'informative-drawings',
+    path: 'models/line-drawings.onnx',
+    bytes: 17193338,
+    sha256: '1fef40b8f7126d827e30fbebccf95ae9b0b391795df926bf9366a821bad4f498',
+    license: 'MIT',
+    preprocess: 'unit',
+    outputActivation: 'sigmoid',
+});

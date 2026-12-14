@@ -135,6 +135,10 @@ export async function runtimeFiles(root = '.') {
         for (const m of Object.values(models.models ?? {})) {
             if (m.dest) files.push(`vendor/${m.dest}`);
         }
+        // Committed-in-repo models are served from their own path.
+        for (const m of Object.values(models.bundled ?? {})) {
+            if (m.path) files.push(m.path);
+        }
     } catch {
         /* nothing to add */
     }

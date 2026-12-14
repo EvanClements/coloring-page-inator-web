@@ -17,7 +17,8 @@ import { ingestBlob } from './stage1-ingest.js';
 import { rasterizePrint } from './stage5-print.js';
 import { buildFlatLineMap } from './stage4-flat.js';
 import { configureOrt, providerList, describeOrt } from './ort-env.js';
-import { getSegmenter, modelUrl } from './segmenters.js';
+import { runSegmentation, runLineExtraction } from './stage3-photo.js';
+import { getSegmenter, modelUrl, LINE_MODEL, DEFAULT_SEGMENTER_ID } from './segmenters.js';
 import { loadModelBytes, openModelCache, verifyModelBytes } from './model-store.js';
 import { areaAveragePreview, fitPreviewSize, encodePng1Bit } from './stage6-export.js';
 import { DIAGNOSTICS, PRINT } from './constants.js';
@@ -39,6 +40,7 @@ export function createRuntime(scope, deps = {}) {
         lineMaps: { flat: null, photo: null },
         ort: null,
         models: {},
+        sessions: {},
         selected: null,
     };
 
@@ -77,6 +79,80 @@ export function createRuntime(scope, deps = {}) {
             data: entry.data,
         });
     });
+
+    /** Create (or reuse) an InferenceSession for a model. */
+    async function ensureSession(kind, bytes, id) {
+        const cached = state.sessions[kind];
+        if (cached && cached.id === id) return cached.session;
+        const session = await state.ort.InferenceSession.create(bytes, {
+            executionProviders: providerList(state.backend),
+            graphOptimizationLevel: 'all',
+        });
+        state.sessions[kind] = { id, session };
+        return session;
+    }
+
+    /** Stage 3: segmentation -> composite -> line extraction. */
+    async function buildPhotoLineMap() {
+        if (!state.ingest) throw new Error('no ingested image to render');
+        if (!state.ort) throw new Error('onnxruntime-web is not available; the photo route is disabled');
+        const row = getSegmenter(DEFAULT_SEGMENTER_ID);
+        const model = state.models[row.id];
+        if (!model) throw new Error(`model '${row.id}' is not downloaded yet`);
+
+        progress('photo.mask', 10);
+        const segSession = await ensureSession('segmenter', model.bytes, row.id);
+        const segmentation = await runSegmentation(
+            state.ort,
+            segSession,
+            state.ingest.rgba,
+            state.ingest.w,
+            state.ingest.h,
+            row
+        );
+
+        if (segmentation.guard.usable) {
+            log.info('stage', `mask ok (${segmentation.edge}px)`);
+        } else {
+            log.warn(
+                'stage',
+                `mask unusable (${segmentation.guard.reason}); continuing without masking`
+            );
+        }
+        progress('photo.lines', 55);
+
+        let lineBytes = state.models[LINE_MODEL.id]?.bytes;
+        if (!lineBytes) {
+            const base = (deps.modelBaseUrl ?? './').replace(/\/?$/, '/');
+            lineBytes = await loadModelBytes(`${base}${LINE_MODEL.path}`, {
+                fetchImpl: deps.fetchImpl,
+                cache: await openModelCache(deps.cachesImpl),
+            });
+            await verifyModelBytes(
+                lineBytes,
+                { id: LINE_MODEL.id, bytes: LINE_MODEL.bytes, sha256: LINE_MODEL.sha256 },
+                deps.subtle ?? globalThis.crypto?.subtle
+            );
+            state.models[LINE_MODEL.id] = { row: LINE_MODEL, bytes: lineBytes };
+        }
+
+        const lineSession = await ensureSession('line', lineBytes, LINE_MODEL.id);
+        const lines = await runLineExtraction(
+            state.ort,
+            lineSession,
+            state.ingest.rgba,
+            state.ingest.w,
+            state.ingest.h,
+            segmentation.mask,
+            segmentation.edge
+        );
+
+        state.lineMaps.photo = { data: lines.data, w: lines.w, h: lines.h };
+        log.info(
+            'stage',
+            `photo line map ${lines.w}x${lines.h}${lines.inverted ? ' (polarity inverted)' : ''}`
+        );
+    }
 
     const handlers = {
         async [IN.INIT]() {
@@ -151,6 +227,9 @@ export function createRuntime(scope, deps = {}) {
         },
 
         async [IN.RENDER](msg) {
+            if (msg.route === 'photo' && !state.lineMaps.photo) {
+                await buildPhotoLineMap();
+            }
             const entry = state.lineMaps[msg.route];
 
             // No line map for this route yet: the stage that produces it is not
