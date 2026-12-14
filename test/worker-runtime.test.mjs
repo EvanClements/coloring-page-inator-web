@@ -1,0 +1,299 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createRuntime } from '../pipeline/worker-runtime.js';
+import { IN, OUT } from '../pipeline/protocol.js';
+
+function fakeScope({ gpu, adapter = null } = {}) {
+    const messages = [];
+    const listeners = new Map();
+
+    const scope = {
+        navigator: gpu === undefined ? {} : { gpu },
+        postMessage(message) {
+            messages.push(message);
+        },
+        addEventListener(type, fn) {
+            listeners.set(type, fn);
+        },
+        removeEventListener(type) {
+            listeners.delete(type);
+        },
+    };
+
+    if (adapter) {
+        scope.navigator.gpu = { requestAdapter: async () => adapter };
+    }
+
+    const byType = (type) => messages.filter((m) => m.type === type);
+    return { scope, messages, listeners, byType };
+}
+
+function fakePlatform({ srcW = 800, srcH = 600 } = {}) {
+    const bitmap = { width: srcW, height: srcH, closed: false, close() { this.closed = true; } };
+    return {
+        decode: async () => bitmap,
+        makeCanvas: (w, h) => ({
+            width: w,
+            height: h,
+            getContext: () => ({
+                fillStyle: '',
+                imageSmoothingEnabled: false,
+                imageSmoothingQuality: '',
+                fillRect() {},
+                drawImage() {},
+                getImageData: (x, y, gw, gh) => ({ data: new Uint8ClampedArray(gw * gh * 4) }),
+            }),
+        }),
+    };
+}
+
+const adapterWithF16 = {
+    features: { has: (f) => f === 'shader-f16' },
+    info: { vendor: 'apple', architecture: 'metal' },
+};
+
+test('init probes the backend and reports it', async () => {
+    const { scope, byType } = fakeScope({ adapter: adapterWithF16 });
+    const rt = createRuntime(scope);
+
+    await rt.dispatch({ type: IN.INIT });
+
+    const backend = byType(OUT.BACKEND);
+    assert.equal(backend.length, 1);
+    assert.deepEqual(backend[0], { type: 'backend', provider: 'webgpu', f16: true });
+
+    assert.equal(rt.state.backend.provider, 'webgpu');
+    assert.equal(rt.state.initialized, true);
+
+    const progress = byType(OUT.PROGRESS).map((p) => p.pct);
+    assert.deepEqual(progress, [5, 100], 'init brackets its work with progress');
+
+    rt.dispose();
+});
+
+test('init without WebGPU warns loudly about the slow path', async () => {
+    const { scope, byType } = fakeScope({});
+    const rt = createRuntime(scope);
+
+    await rt.dispatch({ type: IN.INIT });
+
+    const backend = byType(OUT.BACKEND)[0];
+    assert.equal(backend.provider, 'wasm');
+    assert.equal(backend.f16, false);
+
+    const warnings = byType(OUT.LOG).filter((m) => m.level === 'warn');
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0].message, /no WebGPU adapter/);
+    assert.match(warnings[0].message, /tens of seconds/);
+
+    rt.dispose();
+});
+
+test('every log line is mirrored to the main thread', async () => {
+    const { scope, byType } = fakeScope({ adapter: adapterWithF16 });
+    const rt = createRuntime(scope);
+
+    rt.log.info('stage', 'hello', { n: 1 });
+
+    const logs = byType(OUT.LOG);
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].level, 'info');
+    assert.equal(logs[0].category, 'stage');
+    assert.equal(logs[0].message, 'hello');
+    assert.deepEqual(logs[0].data, { n: 1 });
+    assert.equal(typeof logs[0].ts, 'number');
+    assert.equal(typeof logs[0].seq, 'number');
+
+    rt.dispose();
+});
+
+test('ingest without a platform reports an error instead of dying', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope); // no deps.platform
+
+    await rt.dispatch({ type: IN.INGEST, blob: { size: 1000 } });
+
+    const errors = byType(OUT.ERROR);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].stage, 'ingest');
+    assert.match(errors[0].message, /no ingest platform/);
+
+    rt.dispose();
+});
+
+test('ingest runs stage 1 and records the source and work sizes', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope, { platform: fakePlatform({ srcW: 4000, srcH: 3000 }) });
+
+    await rt.dispatch({ type: IN.INGEST, blob: { size: 1000 } });
+
+    assert.deepEqual(byType(OUT.ERROR), []);
+    const done = byType(OUT.PROGRESS).filter((p) => p.stage === 'ingest').map((p) => p.pct);
+    assert.deepEqual(done, [5, 100]);
+
+    assert.equal(rt.state.ingest.w, 2048);
+    assert.equal(rt.state.ingest.h, 1536);
+    assert.equal(rt.state.ingest.rgba.length, 2048 * 1536 * 4);
+
+    const summary = byType(OUT.LOG).find((m) => m.category === 'ingest');
+    assert.match(summary.message, /4000x3000 -> 2048x1536/);
+
+    const perf = byType(OUT.LOG).find((m) => m.category === 'perf');
+    assert.equal(perf.data.scope, 'ingest');
+
+    rt.dispose();
+});
+
+test('a second ingest discards the previous line maps', async () => {
+    const { scope } = fakeScope();
+    const rt = createRuntime(scope, { platform: fakePlatform() });
+
+    rt.state.lineMaps.flat = new Float32Array(4);
+    rt.state.selected = 'flat';
+
+    await rt.dispatch({ type: IN.INGEST, blob: { size: 1000 } });
+
+    assert.equal(rt.state.lineMaps.flat, null);
+    assert.equal(rt.state.selected, null);
+
+    rt.dispose();
+});
+
+test('render emits progress and an explicitly-stubbed result', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope, { platform: fakePlatform() });
+
+    await rt.dispatch({ type: IN.RENDER, route: 'photo', paper: 'a4', density: 0.09, thickness: 6 });
+
+    const progress = byType(OUT.PROGRESS).filter((p) => p.stage === 'render').map((p) => p.pct);
+    assert.deepEqual(progress, [0, 100]);
+
+    const result = byType(OUT.RESULT)[0];
+    assert.equal(result.route, 'photo');
+    assert.equal(result.previewBitmap, null);
+    assert.equal(result.meta.stub, true, 'a placeholder must never pass as a real page');
+    assert.equal(result.meta.paper, 'a4');
+    assert.equal(result.meta.density, 0.09);
+
+    rt.dispose();
+});
+
+test('render defaults to the flat route and its ink target', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope, { platform: fakePlatform() });
+
+    await rt.dispatch({ type: IN.RENDER });
+
+    const result = byType(OUT.RESULT)[0];
+    assert.equal(result.route, 'flat');
+    assert.equal(result.meta.density, 0.04);
+    assert.equal(result.meta.thickness, 5);
+
+    rt.dispose();
+});
+
+test('download-model is a declared stub, not a silent no-op', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope);
+
+    await rt.dispatch({ type: IN.DOWNLOAD_MODEL, id: 'ormbg-uint8' });
+
+    assert.deepEqual(byType(OUT.MODEL_STATUS)[0], {
+        type: 'model-status',
+        id: 'ormbg-uint8',
+        state: 'absent',
+    });
+    assert.match(byType(OUT.LOG)[0].message, /not implemented yet/);
+
+    rt.dispose();
+});
+
+test('diagnostics returns the whole ring buffer as a batch', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope);
+
+    rt.log.info('stage', 'one');
+    rt.log.warn('stage', 'two');
+    await rt.dispatch({ type: IN.DIAGNOSTICS });
+
+    const batch = byType(OUT.LOG).filter((m) => m.batch === true);
+    assert.equal(batch.length, 1);
+    assert.deepEqual(batch[0].entries.map((e) => e.message), ['one', 'two']);
+
+    rt.dispose();
+});
+
+test('an unknown message type produces a protocol error, not a crash', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope);
+
+    await rt.dispatch({ type: 'launch-missiles' });
+
+    const errors = byType(OUT.ERROR);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].stage, 'protocol');
+    assert.match(errors[0].message, /unknown message type/);
+
+    rt.dispose();
+});
+
+test('a malformed render is rejected with the offending field', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope);
+
+    await rt.dispatch({ type: IN.RENDER, route: 'vector' });
+
+    assert.equal(byType(OUT.RESULT).length, 0, 'must not render on invalid input');
+    const err = byType(OUT.ERROR)[0];
+    assert.equal(err.stage, 'protocol');
+    assert.match(err.message, /route must be one of/);
+
+    rt.dispose();
+});
+
+test('a throwing handler is logged and reported, and the runtime survives', async () => {
+    const { scope, byType } = fakeScope();
+    const rt = createRuntime(scope); // ingest with no platform throws
+
+    await rt.dispatch({ type: IN.INGEST, blob: { size: 1000 } });
+    // The runtime must still work afterwards.
+    await rt.dispatch({ type: IN.INIT, });
+
+    assert.ok(byType(OUT.BACKEND).length >= 1, 'runtime still dispatches after a handled failure');
+    assert.ok(byType(OUT.ERROR).length >= 1);
+
+    rt.dispose();
+});
+
+test('a postMessage that throws does not silence the worker', async () => {
+    let calls = 0;
+    const scope = {
+        navigator: {},
+        addEventListener() {},
+        removeEventListener() {},
+        postMessage() {
+            calls++;
+            if (calls === 1) throw new Error('clone failed');
+        },
+    };
+    const rt = createRuntime(scope);
+
+    assert.doesNotThrow(() => rt.log.info('stage', 'first'));
+    assert.doesNotThrow(() => rt.log.info('stage', 'second'));
+    assert.ok(calls >= 2);
+
+    rt.dispose();
+});
+
+test('dispose detaches capture and clears the log', async () => {
+    const { scope, listeners } = fakeScope();
+    const rt = createRuntime(scope);
+    assert.equal(listeners.size, 3, 'error, unhandledrejection, messageerror');
+
+    rt.log.info('stage', 'x');
+    rt.dispose();
+
+    assert.equal(listeners.size, 0);
+    assert.equal(rt.log.size(), 0);
+});

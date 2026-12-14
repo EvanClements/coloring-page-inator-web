@@ -1,0 +1,201 @@
+/**
+ * Worker runtime: protocol dispatch, diagnostics wiring, backend probe.
+ *
+ * Kept separate from `worker.js` so it can be exercised with a fake `self` in
+ * Node. `worker.js` is then a five-line bootstrap that supplies the real
+ * platform (createImageBitmap, OffscreenCanvas) and the real global.
+ *
+ * Stage bodies are stubs at this point on purpose: they emit `progress` and
+ * `log` so the whole message path, the backend probe and the diagnostics
+ * stream can be verified on device before any pixel code exists.
+ *
+ * DOM-free: every global is injected.
+ */
+import { createLog, installGlobalCapture, guard } from './diagnostics.js';
+import { probeBackend, describeBackend } from './backend.js';
+import { ingestBlob } from './stage1-ingest.js';
+import { DIAGNOSTICS } from './constants.js';
+import { IN, OUT, ProtocolError, validateInbound } from './protocol.js';
+
+/**
+ * @param {object} scope `self` inside a Worker
+ * @param {{platform?: {decode: Function, makeCanvas: Function}, now?: () => number}} [deps]
+ */
+export function createRuntime(scope, deps = {}) {
+    const log = createLog({ capacity: DIAGNOSTICS.capacity, now: deps.now });
+    const detachCapture = installGlobalCapture(log, scope);
+
+    const state = {
+        initialized: false,
+        backend: null,
+        ingest: null,
+        lineMaps: { flat: null, photo: null },
+        selected: null,
+    };
+
+    function emit(message, transfer) {
+        try {
+            scope.postMessage(message, transfer);
+        } catch (err) {
+            // A structured-clone failure must not silence the Worker.
+            log.error('worker', `postMessage failed: ${err?.message ?? err}`, { type: message?.type });
+        }
+    }
+
+    function emitError(stage, err) {
+        emit({
+            type: OUT.ERROR,
+            stage,
+            message: err?.message ?? String(err),
+            stack: err?.stack,
+        });
+    }
+
+    function progress(stage, pct) {
+        emit({ type: OUT.PROGRESS, stage, pct: Math.max(0, Math.min(100, Math.round(pct))) });
+    }
+
+    // Mirror every log line to the main thread: the in-page panel is the only
+    // console available on the target device (SPEC §8).
+    log.subscribe((entry) => {
+        emit({
+            type: OUT.LOG,
+            seq: entry.seq,
+            ts: entry.ts,
+            level: entry.level,
+            category: entry.category,
+            message: entry.message,
+            data: entry.data,
+        });
+    });
+
+    const handlers = {
+        async [IN.INIT]() {
+            progress('init', 5);
+            const backend = await probeBackend(scope);
+            state.backend = backend;
+            state.initialized = true;
+
+            log.info('backend', describeBackend(backend), { ...backend });
+            emit({ type: OUT.BACKEND, provider: backend.provider, f16: backend.f16 });
+
+            if (backend.provider === 'wasm') {
+                log.warn(
+                    'backend',
+                    'no WebGPU adapter: running on WASM, expect this to be slow. ' +
+                        'Photo mode may take tens of seconds.'
+                );
+            }
+
+            progress('init', 100);
+        },
+
+        async [IN.INGEST](msg) {
+            if (!deps.platform) throw new Error('no ingest platform supplied to the worker runtime');
+
+            progress('ingest', 5);
+            const stop = log.timer('ingest', 'stage1');
+
+            // An ingest discards all prior state (SPEC §3.0).
+            state.lineMaps = { flat: null, photo: null };
+            state.selected = null;
+
+            const result = await ingestBlob(msg.blob, deps.platform, { logger: log });
+            state.ingest = result;
+
+            stop({ src: `${result.srcW}x${result.srcH}`, work: `${result.w}x${result.h}` });
+            log.info(
+                'ingest',
+                `${result.srcW}x${result.srcH} -> ${result.w}x${result.h} (scale ${result.scale.toFixed(3)})`
+            );
+            progress('ingest', 100);
+        },
+
+        async [IN.RENDER](msg) {
+            progress('render', 0);
+            log.info(
+                'stage',
+                `render stubbed: route=${msg.route} paper=${msg.paper} ` +
+                    `density=${msg.density} thickness=${msg.thickness}`
+            );
+            progress('render', 100);
+
+            // Honest stub: no bitmap yet, and meta says so, so the UI can't
+            // mistake a placeholder for a real page.
+            emit({
+                type: OUT.RESULT,
+                route: msg.route,
+                previewBitmap: null,
+                meta: {
+                    stub: true,
+                    paper: msg.paper,
+                    orientation: msg.orientation,
+                    density: msg.density,
+                    thickness: msg.thickness,
+                    source: state.ingest ? { w: state.ingest.w, h: state.ingest.h } : null,
+                },
+            });
+        },
+
+        async [IN.DOWNLOAD_MODEL](msg) {
+            log.warn('model', `download-model('${msg.id}') is not implemented yet`);
+            emit({ type: OUT.MODEL_STATUS, id: msg.id, state: 'absent' });
+        },
+
+        async [IN.DIAGNOSTICS]() {
+            const entries = log.entries();
+            emit({ type: OUT.LOG, batch: true, entries });
+        },
+
+        async [IN.COMPARE](msg) {
+            log.warn('worker', `compare harness is dev-only and not wired yet (${msg.models.join(', ')})`);
+            throw new Error('compare is only available in dev.html');
+        },
+    };
+
+    /** Wrapped so a throw becomes a reported error instead of a dead Worker. */
+    const guarded = Object.fromEntries(
+        Object.entries(handlers).map(([type, fn]) => [
+            type,
+            guard(fn, log, {
+                category: 'worker',
+                label: type,
+                onError: (err) => emitError(type, err),
+            }),
+        ])
+    );
+
+    async function dispatch(raw) {
+        let msg;
+        try {
+            msg = validateInbound(raw);
+        } catch (err) {
+            if (err instanceof ProtocolError) {
+                log.error('worker', `rejected message: ${err.message}`, {
+                    type: err.type,
+                    field: err.field,
+                });
+            }
+            emitError('protocol', err);
+            return;
+        }
+
+        const handler = guarded[msg.type];
+        if (!handler) {
+            emitError('protocol', new Error(`no handler for ${msg.type}`));
+            return;
+        }
+
+        await handler(msg);
+    }
+
+    return {
+        dispatch,
+        log,
+        state,
+        dispose() {
+            detachCapture();
+            log.clear();
+        },
+    };
+}

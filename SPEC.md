@@ -98,7 +98,7 @@ Worker → Main:
 
 | Message | Payload |
 | :--- | :--- |
-| `log` | `{ level, category, message, ts }` |
+| `log` | `{ level, category, message, ts, seq, data }`, or `{ batch: true, entries: [...] }` |
 | `progress` | `{ stage, pct }` |
 | `backend` | `{ provider: 'webgpu' \| 'wasm', f16: boolean }` |
 | `model-status` | `{ id, state: 'absent' \| 'downloading' \| 'ready' \| 'error', loaded, total }` |
