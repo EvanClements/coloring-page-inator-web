@@ -1,0 +1,10 @@
+{
+  "name": "coloring-page-inator-web",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline, mobile-first PWA that turns an image into a printable coloring page.",
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}

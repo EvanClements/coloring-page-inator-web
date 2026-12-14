@@ -1,0 +1,7 @@
+# Vendored, fetched at deploy time from models.lock.json / deps.lock.json.
+# Never commit model weights or the ORT runtime.
+vendor/
+node_modules/
+
+.DS_Store
+*.log

@@ -22,17 +22,17 @@ Closing an item means `- [x]` **and** a completion date in the text.
 ## Foundational
 
 - [x] [B0] **Commit SPEC v3.0** — mobile-first rewrite, all v2.3 errors catalogued in Appendix A. (2026-12-14)
-- [ ] [B1] **Scaffold the repository** — create `pipeline/`, `scripts/`, `test/fixtures/`; `.gitignore` gains `vendor/`; `README.md` states the app is a static, offline, no-backend PWA. (§9.1)
+- [x] [B1] **Scaffold the repository** — `pipeline/`, `scripts/`, `test/fixtures/`, `.gitignore` (`vendor/`, `node_modules/`), `package.json` (`type: module`, `npm test`), and a `README.md` stating the offline / no-backend / PWA constraints. (2026-12-14) (§9.1)
 - [ ] [B2] **Lock files and vendoring script** — `models.lock.json` (§5.2 schema, ORMBg uint8 pinned to `034e2d8…`), `deps.lock.json` for `onnxruntime-web` 1.31.1, and `scripts/vendor-deps.mjs` which fetches by pinned commit SHA and verifies `sha256` + byte length. Must fail loudly on mismatch. (§5)
 - [ ] [B3] **`pipeline/diagnostics.js`** — 512-entry ring buffer, `window.onerror` / `onunhandledrejection` / worker `error` capture, category + level filtering, merge-and-order for the main thread, and a `toText()` for the clipboard. Everything else logs through this, so it lands first. (§8)
 - [ ] [B4] **`worker.js` skeleton** — module worker, the full message protocol from §3.0, every handler wrapped so a throw becomes an `error` message rather than a dead worker, stages stubbed to emit `progress` and `log`. Backend probe reports `webgpu`/`wasm` and `shader-f16`. (§2.1, §3.0)
 
 ## Pure primitives (no DOM, no browser — unit-testable immediately)
 
-- [ ] [L1] **`pipeline/edt.js` + tests** — exact Euclidean distance transform, Felzenszwalb–Huttenlocher separable 1D squared-distance passes. Not a chamfer approximation: diagonal bias is a correctness bug for stroke weighting, not a rounding detail. Tests against hand-computed grids (1-px line, solid block, diagonal, empty, full). (§10.1)
-- [ ] [L1] **`pipeline/unionfind.js` + tests** — single `Int32Array`, negative-size-in-root. Tests assert the size invariant directly, component counts on known images, and the 4-connected-paper vs 8-connected-ink divergence on a checkerboard. (§10.1)
-- [ ] [L1] **`pipeline/colour.js` + tests** — 256-entry sRGB→linear LUT, linear RGB→OKLab, squared ΔE. Determinism test: fixed seed → identical palette across runs. (§3.4)
-- [ ] [L1] **Test runner wiring** — `node --test` over `test/*.test.mjs`, importing the exact modules the Worker imports. No browser, no mocks of the pipeline itself. (§10.1)
+- [x] [L1] **`pipeline/edt.js` + tests** — Felzenszwalb–Huttenlocher separable squared-distance passes. Verified *equal to brute force* on 150 random grids, plus diagonal exactness (distance 32 where a 3-4 chamfer gives 24), empty / all-set sentinels, and the signed-distance contract Stage 5 depends on (1-px line keeps exactly `W` rows). (2026-12-14) (§10.1)
+- [x] [L1] **`pipeline/unionfind.js` + tests** — single `Int32Array`, negative-size-in-root, union by size, path halving; two-pass `labelComponents` with 4/8 connectivity. Tests assert the size invariant on every element, checkerboard divergence (8 components vs 1), corner-contact joins under 8-connectivity, and that sizes sum to the foreground count. (2026-12-14) (§10.1)
+- [x] [L1] **`pipeline/colour.js` + tests** — 256-entry sRGB→linear LUT, OKLab, ΔE at `DELTA_E_SCALE = 100` (so the spec's merge threshold of 5 means 0.05 raw). Verified against Ottosson's reference values for all three primaries. (2026-12-14) (§3.4)
+- [x] [L1] **Test runner wiring** — `npm test` → `node --test "test/*.test.mjs"`; a bare directory is resolved as a module path on Node 22, so the glob is required. 26 tests passing, importing the exact modules the Worker will import. (2026-12-14) (§10.1)
 
 ## Ingest
 
@@ -89,7 +89,7 @@ Closing an item means `- [x]` **and** a completion date in the text.
 
 - [ ] [L5] **Configure git identity** — neither local nor global `user.name`/`user.email` is set; the v3.0 commit needed a one-off `-c`. Set it before the next commit. 
 - [ ] [L5] **Retire the v2.4 implementation** — delete the TEED/BiRefNet/vector-stroke `app.js` and `index.html`, and `models/teed.onnx`, once the v3.0 pipeline reaches acceptance. `models/line-drawings.onnx` is retained: it is the Informative Drawings artifact the spec pins (`sha256 1fef40b8…f498`).
-- [ ] [L5] **`README.md`** — what the app is, that it is offline and has no backend, the Safari-only iOS install path, how to run `scripts/report.py`, and that a fresh clone must run `scripts/install-hooks.sh` (git hooks are not version controlled).
+- [x] [L5] **`README.md`** — what the app is, the offline / no-backend constraint, the Safari-only iOS install path, `npm test`, `scripts/report.py`, and the per-clone `scripts/install-hooks.sh` step. (2026-12-14)
 
 ## Parked
 
