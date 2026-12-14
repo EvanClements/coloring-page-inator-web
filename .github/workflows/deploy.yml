@@ -1,0 +1,77 @@
+name: deploy
+
+# Publishes the staged site to GitHub Pages.
+#
+# Why Actions rather than the legacy branch build: legacy Pages publishes
+# *everything* on the branch, which would expose dev pages, the test suite, the
+# scripts, and the planning documents. `scripts/stage-site.mjs` copies exactly
+# the files `scripts/pwa-assets.mjs` declares, so the deployed artifact and the
+# service worker's precache list cannot drift apart (SPEC §9.4).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: vendor, verify, stage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Unit tests
+        run: npm test
+
+      - name: STATUS.md matches TODO.md
+        run: python3 scripts/report.py --todo . --check
+
+      - name: Fetch pinned artifacts and verify hashes
+        run: node scripts/vendor-deps.mjs
+
+      - name: Icons match their generator
+        run: |
+          node scripts/gen-icons.mjs
+          git diff --exit-code -- icons/ || {
+            echo "::error::icons/ is stale; run node scripts/gen-icons.mjs and commit"
+            exit 1
+          }
+
+      - name: sw.js matches its generator
+        run: node scripts/gen-sw-manifest.mjs --check
+
+      - name: Stage publishable site
+        run: node scripts/stage-site.mjs --out _site
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: publish
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

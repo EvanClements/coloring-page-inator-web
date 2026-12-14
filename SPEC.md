@@ -365,7 +365,11 @@ Pinned by **commit SHA**, never by branch: a branch can be force-pushed, a SHA c
 3. **Install path is Safari.** On iOS, standalone "Add to Home Screen" is Safari-only; other engines produce a bookmark that opens inside that browser. The app must state this once, plainly, and not try to detect and nag.
 4. **Storage container.** An installed home-screen web app gets its own storage partition, separate from Safari's. A model cached in Safari does **not** carry into the installed app — this must be anticipated in the copy and progress UI ("first run in this app needs the model"), not discovered as a bug.
 5. **Durability.** Installed web apps are exempt from the 7-day script-writable-storage cap that applies to ordinary sites, which is a further reason the install path is the recommended one. `navigator.storage.persist()` is requested on first model download; `navigator.storage.estimate()` is displayed alongside download progress.
-6. **Service worker** precaches the app shell, vendored ORT JS + `.wasm`, and the model. Cache is versioned by a manifest generated at deploy time (§9). Everything is same-origin, so no opaque-response caching.
+6. **Service worker** uses two cache tiers, both same-origin so no opaque-response caching is involved:
+   - *Install precache* — the app shell, icons, and the ~0.12 MB ORT entry point. Small enough that activation is not delayed.
+   - *First-fetch cache* — the 29.5 MB JSEP wasm and the 44 MB model. Prefetching these at install would mean a ~74 MB download before the app is usable, which is hostile on cellular and delays first launch. They are cached on their first successful fetch, which sits behind an explicit user action with progress.
+
+   After first use both tiers are offline. The difference is only *when* each is fetched. Cache is versioned by a hash of every precached file's content, generated at deploy time (§9).
 7. **No build step** (§9). The deployable artifact is the repository folder after vendoring.
 
 ---

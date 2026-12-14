@@ -1,81 +1,81 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Background Suppression + TEED Coloring Page (v2.4)</title>
-    <style>
-        body { font-family: system-ui, sans-serif; max-width: 900px; margin: 20px auto; padding: 0 16px; }
-        h1 { font-size: 1.4rem; }
-        h3 { margin: 18px 0 6px; }
-        #status { color: #666; margin: 12px 0; font-weight: bold; }
-        .controls { margin: 16px 0; padding: 12px; border: 1px solid #ddd; border-radius: 6px; }
-        canvas { border: 1px solid #ddd; max-width: 100%; height: auto; margin: 8px 0; background: #fff; }
-        button { padding: 8px 16px; cursor: pointer; font-size: 1rem; margin-right: 8px; }
-        button:disabled { opacity: 0.5; cursor: default; }
-        .hidden { display: none; }
-        .progress-bar { width: 100%; height: 20px; background: #eee; border-radius: 10px; overflow: hidden; margin-top: 8px; }
-        .progress-fill { height: 100%; background: #4CAF50; width: 0%; transition: width 0.2s; }
-        textarea { width: 100%; height: 150px; font-family: monospace; font-size: 12px; padding: 8px; box-sizing: border-box; background: #f5f5f5; border: 1px solid #ccc; }
-        .tune { margin: 12px 0; padding: 12px; border: 1px solid #ddd; border-radius: 6px; display: grid; gap: 12px; }
-        .tune label { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; font-size: 0.95rem; }
-        .tune label.check { display: flex; align-items: center; gap: 8px; }
-        .tune input[type=range] { grid-column: 1 / -1; width: 100%; margin: 0; }
-        .tune input[type=checkbox] { margin: 0; width: 18px; height: 18px; }
-        .tune .val { font-family: monospace; color: #333; white-space: nowrap; }
-        .note { font-size: 0.85rem; color: #666; margin-top: 4px; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Coloring Page Inator</title>
+
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Coloring">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+
+<!-- Function over form (SPEC §11): system font, one column, no framework,
+     no animation beyond the progress bar. -->
+<style>
+    :root { color-scheme: light; }
+    body {
+        font-family: system-ui, -apple-system, sans-serif;
+        margin: 0 auto;
+        padding: 1rem 1rem 3rem;
+        max-width: 900px;
+        line-height: 1.4;
+    }
+    h1 { font-size: 1.2rem; margin: 0 0 .25rem; }
+    h2 { font-size: .95rem; margin: 1.5rem 0 .5rem; color: #333; }
+    .note { font-size: .8rem; color: #666; margin: .25rem 0 1rem; }
+    .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+    button, input[type=file] { font: inherit; }
+    button {
+        min-height: 44px; padding: .6rem 1rem;
+        border: 1px solid #bbb; border-radius: .5rem; background: #fff;
+    }
+    button:disabled { opacity: .45; }
+    #status { font-weight: 600; margin: .75rem 0; min-height: 1.4em; }
+    #backend { font: 600 .85rem ui-monospace, monospace; padding: .2rem .5rem;
+               border-radius: .3rem; background: #eee; }
+    #backend.webgpu { background: #d6f5d6; }
+    #backend.wasm { background: #ffe9c7; }
+    progress { width: 100%; height: 12px; }
+    canvas { display: block; width: 100%; height: auto; margin: .75rem 0;
+             border: 1px solid #ddd; background: #fff; }
+    #log { font: .75rem/1.4 ui-monospace, monospace; white-space: pre-wrap;
+           word-break: break-word; background: #f6f6f6; border: 1px solid #ddd;
+           border-radius: .4rem; padding: .5rem; height: 12rem; overflow: auto; }
+    .warn { color: #8a5a00; } .error { color: #b00020; }
+    .dim { color: #777; }
+</style>
 </head>
 <body>
-    <h1>Background Suppression + TEED (v2.4)</h1>
 
-    <div class="controls">
-        <input type="file" id="fileInput" accept="image/*">
-        <button id="processBtn" disabled>Generate Coloring Page</button>
-        <p id="status">Select an image to begin.</p>
-        <div class="progress-bar hidden" id="progressContainer">
-            <div class="progress-fill" id="progressFill"></div>
-        </div>
-    </div>
+<h1>Coloring Page Inator</h1>
+<p class="note">
+    Add to Home Screen from <strong>Safari</strong> to install. Everything runs on
+    this device &mdash; no uploads, no accounts.
+</p>
 
-    <h3>1. Foreground Mask Preview</h3>
-    <canvas id="foregroundCanvas" class="hidden"></canvas>
+<h2>Image</h2>
+<div class="row">
+    <input type="file" id="file" accept="image/jpeg,image/png,image/webp">
+</div>
 
-    <h3>2. TEED Edge Output → Vector Strokes (Coloring Page)</h3>
-    <div class="tune">
-        <label>Detail (higher = more lines) <span class="val" id="detailVal">70</span>
-            <input type="range" id="detail" min="0" max="150" step="1" value="70" disabled>
-        </label>
-        <label>Remove small specks <span class="val" id="specksVal">0.02% of image</span>
-            <input type="range" id="specks" min="0" max="5" step="0.1" value="0.2" disabled>
-        </label>
-        <label>Min stroke length <span class="val" id="minLenVal">16 px</span>
-            <input type="range" id="minLen" min="5" max="60" step="1" value="16" disabled>
-        </label>
-        <label>Stroke thickness (output px) <span class="val" id="thickVal">3 px</span>
-            <input type="range" id="thick" min="1" max="8" step="1" value="3" disabled>
-        </label>
-        <label class="check">
-            <input type="checkbox" id="useBg" checked disabled>
-            Use background suppression (fades background texture while keeping subject whole)
-        </label>
-        <label>Background texture kept <span class="val" id="bgKeepVal">15%</span>
-            <input type="range" id="bgKeep" min="0" max="100" step="1" value="15" disabled>
-        </label>
-        <label>Texture smoothing (re-runs TEED on release) <span class="val" id="smoothVal">0 px</span>
-            <input type="range" id="smooth" min="0" max="4" step="1" value="0" disabled>
-        </label>
-        <div class="note">Full-frame preservation with soft background attenuation, smoothed edge ridges, Chaikin curve smoothing, and pure black-and-white thresholding.</div>
-    </div>
-    <canvas id="outputCanvas"></canvas>
-    <div>
-        <button id="downloadBtn" disabled>Download PNG</button>
-        <button id="downloadA4Btn" disabled>Download A4 Printable PNG</button>
-    </div>
+<p id="status">Choose an image to begin.</p>
+<div class="row"><progress id="progress" max="100" value="0" hidden></progress></div>
 
-    <h3>Debug Log</h3>
-    <textarea id="debugLog" readonly placeholder="Debug information will appear here..."></textarea>
+<h2>Preview</h2>
+<canvas id="preview" width="1" height="1" hidden></canvas>
+<p class="note" id="previewNote">Nothing rendered yet.</p>
 
-    <script type="module" src="./app.js"></script>
+<div class="row">
+    <button id="save" disabled title="Arrives with the flat route">Save / Share</button>
+    <button id="diagnostics">Copy diagnostics</button>
+    <span id="backend">probing…</span>
+</div>
+
+<h2>Log</h2>
+<div id="log"></div>
+
+<script type="module" src="./app.js"></script>
 </body>
 </html>
