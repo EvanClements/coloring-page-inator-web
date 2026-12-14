@@ -1,0 +1,30 @@
+name: status-check
+
+# STATUS.md is generated from TODO.md by scripts/report.py. It must never be
+# stale in the tree: a stale board silently lies about what is left to do.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  status-current:
+    name: STATUS.md matches TODO.md
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Gate on staleness
+        run: |
+          # --check exits 1 when STATUS.md is missing or its content no longer
+          # matches a fresh render of TODO.md (ignores the timestamp and the
+          # git Snapshot section, which change on every commit).
+          python3 scripts/report.py --todo . --check

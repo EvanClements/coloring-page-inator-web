@@ -81,14 +81,15 @@ Closing an item means `- [x]` **and** a completion date in the text.
 ## Testing and acceptance
 
 - [ ] [L3] **Fixture set** — the 11 synthetic inputs in §10.2 (transparent PNG, EXIF-rotated, 4:3 landscape, portrait subject, logo with wordmark, logo with gradient, cat texture, low-contrast car, 1-px grid, solid black block, 64×64). Generated, not scraped, so licences stay clean.
-- [ ] [L4] **CI extras** — `.github/workflows/model-drift.yml` (scheduled, opens an issue on upstream drift, never bumps the lock) and a `report.py --check` staleness gate.
+- [x] [L4] **STATUS.md staleness gate** — `scripts/report.py` vendored from the skill (no remote to clone from), `scripts/install-hooks.sh` installing a pre-commit `--check`, and `.github/workflows/status-check.yml` running the same gate in CI. Generated-after-commit was replaced by this: it never dirties the tree. (2026-12-14)
+- [ ] [L4] **Model drift workflow** — `.github/workflows/model-drift.yml`, scheduled, opens an issue when a pinned model revision diverges from upstream `main`; never bumps the lock. (§5.4)
 - [ ] [B17] **Device acceptance** — iPhone 13 Pro Max / iOS 27.0.1, Safari-installed PWA over HTTPS, WebGPU active: one page each from a person photo, a car, a cat, and a wordmark logo, each saved via *Save Image* into Photos and printed from Photos. Then the six criteria in §10.3, including the no-network-after-install check and the kill-mid-run relaunch check.
 
 ## Housekeeping
 
 - [ ] [L5] **Configure git identity** — neither local nor global `user.name`/`user.email` is set; the v3.0 commit needed a one-off `-c`. Set it before the next commit. 
 - [ ] [L5] **Retire the v2.4 implementation** — delete the TEED/BiRefNet/vector-stroke `app.js` and `index.html`, and `models/teed.onnx`, once the v3.0 pipeline reaches acceptance. `models/line-drawings.onnx` is retained: it is the Informative Drawings artifact the spec pins (`sha256 1fef40b8…f498`).
-- [ ] [L5] **`README.md`** — what the app is, that it is offline and has no backend, the Safari-only iOS install path, and how to run the report script.
+- [ ] [L5] **`README.md`** — what the app is, that it is offline and has no backend, the Safari-only iOS install path, how to run `scripts/report.py`, and that a fresh clone must run `scripts/install-hooks.sh` (git hooks are not version controlled).
 
 ## Parked
 
