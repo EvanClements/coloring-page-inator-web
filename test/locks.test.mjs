@@ -95,9 +95,14 @@ test('the WebGPU bundle build is the one pinned, not the bare entry point', asyn
         !names.some((n) => /^ort\.(min|all)\.m?js$/.test(n)),
         'must not vendor a non-WebGPU entry point'
     );
+    // The WebGPU bundle loads the asyncify pair, not jsep; see ort-env.js.
     assert.ok(
-        names.some((n) => /ort-wasm-simd-threaded\.jsep\.wasm$/.test(n)),
-        'must vendor the JSEP wasm the WebGPU EP needs'
+        names.some((n) => /ort-wasm-simd-threaded\.asyncify\.wasm$/.test(n)),
+        'must vendor the asyncify wasm the webgpu bundle loads'
+    );
+    assert.ok(
+        names.some((n) => /ort-wasm-simd-threaded\.asyncify\.mjs$/.test(n)),
+        'must vendor the dynamic-imported asyncify glue'
     );
 });
 
