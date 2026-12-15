@@ -70,6 +70,7 @@ const EXPECTED = {
     'line-grid-1px.png': [64, 64],
     'solid-block.png': [128, 128],
     'min-64.png': [64, 64],
+    'large-13mp.png': [4000, 3200],
 };
 
 test('the fixture set from SPEC §10.2 is present', async () => {
@@ -85,7 +86,7 @@ test('each PNG fixture has the declared dimensions and a valid header', async ()
         const info = pngInfo(await readFile(join(dir, name)));
         assert.equal(info.width, w, `${name}: width`);
         assert.equal(info.height, h, `${name}: height`);
-        assert.ok(info.bitDepth === 8 || info.bitDepth === 16, `${name}: bit depth`);
+        assert.ok([1, 8, 16].includes(info.bitDepth), `${name}: bit depth`);
     }
 });
 
@@ -109,6 +110,13 @@ test('the 1-px grid is a real 64x64 line grid', async () => {
     const info = pngInfo(await readFile(join(dir, 'line-grid-1px.png')));
     assert.equal(info.width, 64);
     assert.equal(info.height, 64);
+});
+
+test('a fixture above the 12 MP warning threshold exists with the right dimensions', async () => {
+    const info = pngInfo(await readFile(join(dir, 'large-13mp.png')));
+    assert.equal(info.width, 4000);
+    assert.equal(info.height, 3200);
+    assert.ok(info.width * info.height > 12_000_000);
 });
 
 test('a minimum-size fixture exists at the 64 px boundary', async () => {

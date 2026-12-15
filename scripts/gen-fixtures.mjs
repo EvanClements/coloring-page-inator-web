@@ -11,6 +11,7 @@
  * for the same reason the icons are).
  */
 import sharp from 'sharp';
+import { encodePng1Bit } from '../pipeline/stage6-export.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -191,4 +192,18 @@ await mkdir(OUT, { recursive: true });
     const c = canvas(64, 64, [255, 255, 255, 255]);
     c.ellipse(32, 32, 20, 20, [30, 120, 60, 255]);
     await savePng('min-64.png', c);
+}
+
+// 12. >12 MP — the MAX_INPUT_PIXELS warning threshold (4032x3024 is 12.19 MP).
+// Written with our own 1-bit PNG encoder so the committed file stays tiny.
+{
+    const w = 4000;
+    const h = 3200; // 12.8 MP
+    const binary = new Uint8Array(w * h).fill(255);
+    for (let y = 1600; y < 1640; y++) {
+        for (let x = 500; x < 3500; x++) binary[y * w + x] = 0;
+    }
+    const png = await encodePng1Bit({ binary, width: w, height: h });
+    await writeFile(join(OUT, 'large-13mp.png'), png);
+    console.log(`wrote large-13mp.png (${w}x${h}, ${(w * h / 1e6).toFixed(1)} MP, ${png.length} bytes)`);
 }

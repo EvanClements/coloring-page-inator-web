@@ -37,7 +37,7 @@ Closing an item means `- [x]` **and** a completion date in the text.
 ## Ingest
 
 - [x] [B5] **`pipeline/stage1-ingest.js`** — white-fill composite before `drawImage` (so transparent PNG becomes paper, not black), unconditional `imageOrientation: 'from-image'`, downscale by *drawing* rather than `resizeWidth`, blob-size rejection before decode, bitmap released on both the success and the failure path. Platform (`decode`/`makeCanvas`) is injected, so the logic is tested with a recording double: it asserts the exact canvas call order. **Spec fix:** `MAX_INPUT_PIXELS` is a warning, not a rejection — 4032x3024 (every iPhone photo) is 12.19 MP, so a hard cap would refuse the user's entire camera roll. (2026-12-14) (§3.1, §7.1)
-- [ ] [B5] **Ingest fixtures** — EXIF-rotated JPEG, transparent PNG, 64×64 boundary case, >12 MP case. Needs a real decoder, so these land with the browser harness rather than in Node; the ingest *logic* is already covered by the recording platform double in `test/stage1.test.mjs`. Overlaps L3. (§10.2)
+- [x] [B5] **Ingest fixtures** — EXIF-rotated JPEG (orientation 6), transparent PNG, 64×64 boundary case and a 4000×3200 (>12 MP) PNG now live in `test/fixtures/` and are checked by `test/fixtures.test.mjs`; the ingest *logic* stays covered by the recording platform double in `test/stage1.test.mjs`, and the browser path has been exercised on device. (2026-12-15) (§10.2)
 
 ## Print raster and export (no models required — validate the output path early)
 
