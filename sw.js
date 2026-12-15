@@ -52,7 +52,7 @@
  * offline. The difference is only *when* it is fetched.
  */
 
-const VERSION = '342e0b663496';
+const VERSION = '63de8b589cf5';
 const CACHE = `cpi-${VERSION}`;
 const PRECACHE = [
     "./app.js",
