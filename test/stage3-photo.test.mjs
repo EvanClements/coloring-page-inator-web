@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
     roundUpToMultiple,
     fitLineDims,
+    paddedDims,
     resampleToCHW,
     resampleField,
     activate,
@@ -56,19 +57,21 @@ test('roundUpToMultiple rounds up to the model multiple', () => {
     assert.equal(PHOTO.dimMultiple, 32);
 });
 
-test('fitLineDims caps the long edge and rounds both up to 32', () => {
+test('fitLineDims preserves aspect exactly; paddedDims rounds up to 32', () => {
     const landscape = fitLineDims(4000, 3000, 1024);
-    assert.ok(Math.max(landscape.w, landscape.h) <= 1024 + 32);
-    assert.equal(landscape.w % 32, 0);
-    assert.equal(landscape.h % 32, 0);
+    assert.equal(landscape.w, 1024);
+    assert.ok(Math.abs(landscape.w / landscape.h - 4 / 3) < 0.002, 'aspect preserved');
 
-    const portrait = fitLineDims(3000, 4000, 1024);
-    assert.equal(portrait.h % 32, 0);
-    assert.equal(portrait.w % 32, 0);
+    // The real case from the device log: 480x675 must stay 480x675, not 480x704.
+    const device = fitLineDims(480, 675, 1024);
+    assert.deepEqual(device, { w: 480, h: 675 });
+
+    // Padding to the model multiple must not change the content dimensions.
+    assert.deepEqual(paddedDims(480, 675), { w: 480, h: 704 });
+    assert.deepEqual(paddedDims(480, 672), { w: 480, h: 672 });
 
     // Never upscales a small image.
-    const small = fitLineDims(100, 80, 1024);
-    assert.deepEqual(small, { w: 128, h: 96 });
+    assert.deepEqual(fitLineDims(100, 80, 1024), { w: 100, h: 80 });
 });
 
 // ----------------------------------------------------------- preprocessing
@@ -234,14 +237,27 @@ test('runLineExtraction returns a canonical line map and inverts if needed', asy
         for (let y = 1; y < dh - 1; y++) for (let x = 1; x < dw - 1; x++) f[y * dw + x] = 1;
         return f;
     });
-    const rgba = new Uint8ClampedArray(8 * 8 * 4).fill(128);
+    // 32x32 so the content is already a model multiple and there is no padding
+    // for the fake to have to imitate.
+    const rgba = new Uint8ClampedArray(32 * 32 * 4).fill(128);
 
-    const result = await runLineExtraction(ort, session, rgba, 8, 8, null, 0);
+    const result = await runLineExtraction(ort, session, rgba, 32, 32, null, 0);
 
     assert.equal(result.inverted, true, 'a dark frame must be detected and inverted');
-    assert.equal(result.w % 32, 0);
-    assert.equal(result.h % 32, 0);
+    assert.deepEqual({ w: result.w, h: result.h }, fitLineDims(32, 32, 1024));
     // After inversion the border becomes paper and the interior becomes ink.
     assert.ok(result.data[0] > 200, 'border should be paper after inversion');
     assert.ok(result.data[result.w * 8 + 8] < 50, 'interior should be ink after inversion');
+});
+
+test('resampleToCHW pads with white rather than stretching the content', () => {
+    // 2x2 all-black image into 4x4 content padded to 8x8.
+    const rgba = new Uint8ClampedArray(2 * 2 * 4).fill(0);
+    const chw = resampleToCHW(rgba, 2, 2, 4, 4, 'unit', 8, 8);
+
+    const n = 8 * 8;
+    // Content cell at (0,0) is black (0); a cell in the padding is white (1).
+    assert.equal(chw[0], 0, 'content stays black');
+    assert.equal(chw[6 * 8 + 6], 1, 'padding is white paper');
+    assert.equal(chw[2 * n + 6 * 8 + 6], 1, 'white in every channel');
 });

@@ -29,15 +29,27 @@ export function roundUpToMultiple(value, multiple = PHOTO.dimMultiple) {
 }
 
 /**
- * Target dimensions for the line extractor: long edge at most `edge`, both
- * dimensions rounded up to a multiple of 32. Never upscales.
+ * Target dimensions for the line extractor: long edge at most `edge`, aspect
+ * preserved exactly. Never upscales.
+ *
+ * These are the *content* dimensions. The model needs multiples of 32, and the
+ * remainder is handled by padding with white (see `paddedDims`) rather than by
+ * stretching — rounding 675 up to 704 distorted the print by 4.3%.
  */
 export function fitLineDims(w, h, edge = PHOTO.lineEdge) {
     const long = Math.max(w, h);
     const scale = long <= edge ? 1 : edge / long;
     return {
-        w: roundUpToMultiple(Math.max(1, Math.round(w * scale))),
-        h: roundUpToMultiple(Math.max(1, Math.round(h * scale))),
+        w: Math.max(1, Math.round(w * scale)),
+        h: Math.max(1, Math.round(h * scale)),
+    };
+}
+
+/** Dimensions to actually hand the model: content rounded up to the multiple. */
+export function paddedDims(w, h, multiple = PHOTO.dimMultiple) {
+    return {
+        w: roundUpToMultiple(w, multiple),
+        h: roundUpToMultiple(h, multiple),
     };
 }
 
@@ -50,10 +62,16 @@ export function fitLineDims(w, h, edge = PHOTO.lineEdge) {
  * @param {'unit'|'isnet'} preprocess
  * @returns {Float32Array} length 3*dw*dh, channel-major
  */
-export function resampleToCHW(rgba, sw, sh, dw, dh, preprocess = 'unit') {
-    const n = dw * dh;
+export function resampleToCHW(rgba, sw, sh, dw, dh, preprocess = 'unit', padW = dw, padH = dh) {
+    const n = padW * padH;
     const out = new Float32Array(n * 3);
     const toScale = preprocess === 'isnet' ? (v) => (v - 128) / 256 : (v) => v / 255;
+    const white = toScale(255);
+
+    // Padding is white paper, not stretched content.
+    if (padW !== dw || padH !== dh) {
+        out.fill(white);
+    }
 
     for (let y = 0; y < dh; y++) {
         let fy = ((y + 0.5) * sh) / dh - 0.5;
@@ -76,7 +94,7 @@ export function resampleToCHW(rgba, sw, sh, dw, dh, preprocess = 'unit') {
             const i01 = (y1 * sw + x0) * 4;
             const i11 = (y1 * sw + x1) * 4;
 
-            const idx = y * dw + x;
+            const idx = y * padW + x;
             for (let c = 0; c < 3; c++) {
                 const top = rgba[i00 + c] * (1 - wx) + rgba[i10 + c] * wx;
                 const bot = rgba[i01 + c] * (1 - wx) + rgba[i11 + c] * wx;
@@ -285,15 +303,22 @@ export async function runSegmentation(ort, session, rgba, w, h, row) {
 export async function runLineExtraction(ort, session, rgba, w, h, mask, maskEdge) {
     const source = mask ? compositeOnWhite(rgba, w, h, mask, maskEdge, maskEdge) : rgba;
     const { w: dw, h: dh } = fitLineDims(w, h);
+    const { w: pw, h: ph } = paddedDims(dw, dh);
 
-    const data = resampleToCHW(source, w, h, dw, dh, 'unit');
-    const tensor = new ort.Tensor('float32', data, [1, 3, dh, dw]);
+    const data = resampleToCHW(source, w, h, dw, dh, 'unit', pw, ph);
+    const tensor = new ort.Tensor('float32', data, [1, 3, ph, pw]);
 
     const results = await session.run({ [session.inputNames[0]]: tensor });
     const out = results[session.outputNames[0]];
 
     const activated = activate(new Float32Array(out.data));
-    const field = activated.data;
+
+    // Crop the white padding away again: the content is dw x dh, and that exact
+    // aspect is what Stage 5 fits to the page.
+    const field = new Float32Array(dw * dh);
+    for (let y = 0; y < dh; y++) {
+        for (let x = 0; x < dw; x++) field[y * dw + x] = activated.data[y * pw + x];
+    }
 
     const inverted = polarityInverted(field, dw, dh);
     const lineMap = new Float32Array(field.length);

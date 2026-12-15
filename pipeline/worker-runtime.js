@@ -234,7 +234,9 @@ export function createRuntime(scope, deps = {}) {
                 }
             }
 
-            if (backend.provider === 'wasm') {
+            // Only when the probe failed — a forced-WASM start has a working
+            // adapter and saying otherwise is misleading.
+            if (backend.provider === 'wasm' && !msg.forceProvider) {
                 log.warn(
                     'backend',
                     'no WebGPU adapter: running on WASM, expect this to be slow. ' +

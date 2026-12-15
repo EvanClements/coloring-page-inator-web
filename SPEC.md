@@ -176,7 +176,7 @@ Resample the 1024 matte to `PHOTO_LINE_EDGE` and composite: `out = mask * photo 
 Model: Informative Drawings (MIT), `line-drawings.onnx`, `sha256 1fef40b8f7126d827e30fbebccf95ae9b0b391795df926bf9366a821bad4f498`, 17,193,338 bytes.
 
 - Graph signature: input `input` `float32 [batch, 3, height, width]`; output `output` `float32 [batch, 1, height, width]`. **Fully dynamic** — verified by header inspection.
-- Resize the composited image so its long edge is `PHOTO_LINE_EDGE`, preserving aspect ratio. Each dimension is then **rounded up to a multiple of 32** by bilinear resize. No square padding, no aspect distortion, and therefore **no `paddingOffsets`** — the v2.3 square-pad-and-crop mechanism is deleted, since the model does not require square input. Stage 5's fit-and-center handles all geometry.
+- Resize the composited image so its long edge is `PHOTO_LINE_EDGE`, preserving aspect ratio **exactly**. Content dimensions then **pad with white to the next multiple of 32** for the model, and the output is **cropped back** to the exact content dimensions. Rounding the content dimensions up instead (e.g. 675 → 704) stretched the printed page by ~4%, which is what the device log showed; padding does not. No square padding and no `paddingOffsets` field survive — Stage 5's fit-and-center handles geometry from the exact dimensions.
 - Tensor: `float32 [1, 3, H, W]`, RGB, CHW, range `[0, 1]`.
 - Output: `[1, 1, H, W]`.
 
