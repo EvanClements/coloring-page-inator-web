@@ -6,5 +6,9 @@
   "description": "Offline, mobile-first PWA that turns an image into a printable coloring page.",
   "scripts": {
     "test": "node --test \"test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "onnxruntime-node": "^1.31.1",
+    "sharp": "^0.35.6"
   }
 }

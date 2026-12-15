@@ -184,18 +184,19 @@ test('compositeOnWhite resamples a smaller matte up to the photo', () => {
 
 // ---------------------------------------------------------------- polarity
 
-test('polarityInverted detects a dark border and leaves a light border alone', () => {
-    // 5x5: dark border, brighter interior -> the margin is ink, so invert.
+test('polarityInverted uses the overall majority, not the border', () => {
     const w = 5;
     const h = 5;
-    const darkBorder = new Float32Array(w * h).fill(0);
-    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) darkBorder[y * w + x] = 1;
-    assert.equal(polarityInverted(darkBorder, w, h), true);
+    // Mostly paper (light) with a few ink pixels at the border -> canonical.
+    const mostlyPaper = new Float32Array(w * h).fill(1);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) mostlyPaper[y * w + x] = 0;
+    assert.equal(polarityInverted(mostlyPaper, w, h), false);
 
-    // Light border, darker interior -> already canonical (paper margin).
-    const lightBorder = new Float32Array(w * h).fill(1);
-    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) lightBorder[y * w + x] = 0;
-    assert.equal(polarityInverted(lightBorder, w, h), false);
+    // Mostly dark -> needs inverting. This is the case the border heuristic got
+    // wrong: content across the top edge made the border darker than overall.
+    const mostlyDark = new Float32Array(w * h).fill(0.1);
+    for (let x = 0; x < w; x++) mostlyDark[x] = 0.9;
+    assert.equal(polarityInverted(mostlyDark, w, h), true);
 });
 
 // ---------------------------------------------------------------- runners
@@ -231,10 +232,10 @@ test('runSegmentation returns a null mask when the guard trips, not an error', a
 });
 
 test('runLineExtraction returns a canonical line map and inverts if needed', async () => {
-    // Dark border, brighter interior -> polarity must be inverted.
+    // Mostly dark field (a tiny bright patch in the middle) -> invert.
     const { ort, session } = fakeOrt((dw, dh) => {
         const f = new Float32Array(dw * dh).fill(0);
-        for (let y = 1; y < dh - 1; y++) for (let x = 1; x < dw - 1; x++) f[y * dw + x] = 1;
+        for (let y = 14; y < 18; y++) for (let x = 14; x < 18; x++) f[y * dw + x] = 1;
         return f;
     });
     // 32x32 so the content is already a model multiple and there is no padding
@@ -246,8 +247,8 @@ test('runLineExtraction returns a canonical line map and inverts if needed', asy
     assert.equal(result.inverted, true, 'a dark frame must be detected and inverted');
     assert.deepEqual({ w: result.w, h: result.h }, fitLineDims(32, 32, 1024));
     // After inversion the border becomes paper and the interior becomes ink.
-    assert.ok(result.data[0] > 200, 'border should be paper after inversion');
-    assert.ok(result.data[result.w * 8 + 8] < 50, 'interior should be ink after inversion');
+    assert.ok(result.data[0] > 200, 'dark pixels become paper after inversion');
+    assert.ok(result.data[result.w * 16 + 16] < 50, 'the bright patch becomes ink after inversion');
 });
 
 test('resampleToCHW pads with white rather than stretching the content', () => {

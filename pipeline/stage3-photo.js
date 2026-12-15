@@ -238,29 +238,18 @@ export function compositeOnWhite(rgba, w, h, mask, mw, mh) {
  * True when the field is light-on-dark and needs inverting to canonical
  * (255 = paper, 0 = ink).
  *
- * Compares the mean of the border ring against the overall mean: the margin of
- * a line drawing must be paper, so if the border is the darker of the two the
- * polarity is inverted.
+ * Compares the *overall* mean against 0.5: a line drawing is overwhelmingly
+ * paper, so a field that is mostly dark has the wrong polarity.
+ *
+ * The previous heuristic compared a border ring against the overall mean and
+ * inverted the whole image whenever content touched the border — the cat meme
+ * has text across the top edge, so the border was darker than the interior and
+ * the entire page came out inverted (63% ink instead of 5%).
  */
 export function polarityInverted(field, w, h) {
     let total = 0;
-    let border = 0;
-    let borderCount = 0;
-
-    for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-            const v = field[y * w + x];
-            total += v;
-            if (x === 0 || y === 0 || x === w - 1 || y === h - 1) {
-                border += v;
-                borderCount++;
-            }
-        }
-    }
-
-    const overallMean = total / (w * h);
-    const borderMean = borderCount ? border / borderCount : overallMean;
-    return borderMean < overallMean;
+    for (let i = 0; i < w * h; i++) total += field[i];
+    return total / (w * h) < 0.5;
 }
 
 // ------------------------------------------------------------ model runners
