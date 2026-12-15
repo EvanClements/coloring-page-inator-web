@@ -76,9 +76,12 @@ Closing an item means `- [x]` **and** a completion date in the text.
 ## Dev harness
 
 - [ ] [B16] **`dev.html` / `dev.js` comparison harness** — separate entry, never deployed, never referenced by `index.html`. Compares full end-to-end output (mask, line drawing, print raster) per model plus a no-segmentation control, with per-stage timing and peak memory. Sequential load → run → dispose, because six candidates resident is ~230 MB and a tab kill. (§12)
-- [ ] [L2] **Model evaluation run** — compare `ormbg-uint8` (`models.lock.json` default), `ormbg-fp16`, `ormbg-fp32`, `birefnet-lite-fp16`, `modnet-uint8`, `u2netp-fp32` on one image from each input class. Record whether ORMBg's human training generalises to cats and cars, and whether 88 MB of BiRefNet is worth its licence-clean but quantisation-free weight. (§4.2, §12)
-  **The decisive measurement is now `uint8` versus `fp16` *on WebGPU*.** shader-f16 is confirmed on the target device, and ORT's WebGPU EP supports only a subset of quantised operators — a `uint8` convolution graph can fall back to WASM node by node, with GPU↔CPU transfers between them. That would make the 44 MB model *slower* than the 88 MB one, in which case fp16 ships and the download doubles. Measure it.
-  **Finding (2026-12-14):** the WebGPU execution provider **terminated the tab** on the reference device during a photo render with `ormbg-uint8`; the WASM provider completed the same render. WASM is now the default with `?ep=webgpu` opt-in and a crash-marker auto-revert. Next experiment: try `ormbg-fp16` on WebGPU — if fp16 succeeds where uint8 crashed, it is the quantised ops rather than the EP itself, and the faster path is recoverable.
+- [x] [L2] **Model evaluation run (offline, `onnxruntime-node`)** — all six candidates on the four photo reference images (models in `/tmp/model-eval`, not committed).
+  - `ormbg-uint8`, `ormbg-fp16`, `ormbg-fp32` produce **identical masks** (pairwise IoU 1.00) — quantisation costs nothing.
+  - CPU ms/image: ormbg-fp32 376–429, ormbg-fp16 496–683, ormbg-uint8 936–1003 (dequantisation overhead), birefnet-lite-fp16 6582–7690 (114.5 MB, IoU 0.90 vs ORMBg), modnet-uint8 272–426 (IoU 0.65; fragments on cats — human-only), u2netp-fp32 113–398 (IoU 0.51).
+  - ORMBg (human-trained) generalises to cats: clean silhouette on `cat_in_kitchen`; MODNet does not; U2Netp poor. **No car photo in the reference set** — unverified there.
+  - **Decision: keep `ormbg-uint8`** — same mask as fp32 at half the download of fp16; BiRefNet_lite is 2.5× larger and ~10× slower for no mask gain. (2026-12-15)
+- [ ] [L2] **WebGPU fp16 experiment on device** — WebGPU terminated the tab on `ormbg-uint8`; try `ormbg-fp16` with `?ep=webgpu`. If fp16 runs, the crash is quantised-op related and WebGPU is recoverable. Blocked on device access. (2026-12-15)
 
 ## Output tuning (reference comparison)
 
