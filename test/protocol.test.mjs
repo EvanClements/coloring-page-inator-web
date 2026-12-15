@@ -166,8 +166,16 @@ test('export is a recognised, payload-free message', () => {
 });
 
 test('prepare is photo-only and defaults to it', () => {
-    assert.deepEqual(validateInbound({ type: 'prepare' }), { type: 'prepare', route: 'photo' });
-    assert.deepEqual(validateInbound({ type: 'prepare', route: 'photo' }), { type: 'prepare', route: 'photo' });
+    assert.deepEqual(validateInbound({ type: 'prepare' }), {
+        type: 'prepare',
+        route: 'photo',
+        cachedOnly: false,
+    });
+    assert.deepEqual(validateInbound({ type: 'prepare', route: 'photo' }), {
+        type: 'prepare',
+        route: 'photo',
+        cachedOnly: false,
+    });
     assert.throws(() => validateInbound({ type: 'prepare', route: 'flat' }), /route must be one of photo/);
 });
 
@@ -181,4 +189,21 @@ test('init accepts an optional forceProvider escape hatch', () => {
         forceProvider: 'webgpu',
     });
     assert.throws(() => validateInbound({ type: 'init', forceProvider: 'cpu' }), /forceProvider must be one of/);
+});
+
+test('prepare accepts a cachedOnly flag and rejects a non-boolean one', () => {
+    assert.deepEqual(validateInbound({ type: 'prepare', route: 'photo', cachedOnly: true }), {
+        type: 'prepare',
+        route: 'photo',
+        cachedOnly: true,
+    });
+    assert.deepEqual(validateInbound({ type: 'prepare' }), {
+        type: 'prepare',
+        route: 'photo',
+        cachedOnly: false,
+    });
+    assert.throws(
+        () => validateInbound({ type: 'prepare', cachedOnly: 'yes' }),
+        /cachedOnly must be a boolean/
+    );
 });

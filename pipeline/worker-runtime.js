@@ -19,7 +19,7 @@ import { buildFlatLineMap } from './stage4-flat.js';
 import { configureOrt, providerList, describeOrt, ORT_WASM_FILE, ORT_WASM_BYTES, ORT_WASM_SHA256 } from './ort-env.js';
 import { runSegmentation, runLineExtraction } from './stage3-photo.js';
 import { getSegmenter, modelUrl, LINE_MODEL, DEFAULT_SEGMENTER_ID } from './segmenters.js';
-import { loadModelBytes, openModelCache, verifyModelBytes } from './model-store.js';
+import { loadModelBytes, openModelCache, verifyModelBytes, isCached } from './model-store.js';
 import { areaAveragePreview, fitPreviewSize, encodePng1Bit } from './stage6-export.js';
 import { DIAGNOSTICS, PRINT } from './constants.js';
 import { IN, OUT, ProtocolError, validateInbound } from './protocol.js';
@@ -97,8 +97,18 @@ export function createRuntime(scope, deps = {}) {
         if (!state.ingest) throw new Error('no ingested image to render');
         if (!state.ort) throw new Error('onnxruntime-web is not available; the photo route is disabled');
         const row = getSegmenter(DEFAULT_SEGMENTER_ID);
-        const model = state.models[row.id];
-        if (!model) throw new Error(`model '${row.id}' is not downloaded yet`);
+        let model = state.models[row.id];
+        if (!model) {
+            // The UI may have learned from the cache check that the model is
+            // present without the Worker having read it yet. Load it now: this
+            // is a cache hit and costs no network.
+            const asset = photoAssetPlan().find((a) => a.modelId === row.id);
+            const cache = await openModelCache(deps.cachesImpl);
+            const bytes = await loadModelBytes(asset.url, { fetchImpl: deps.fetchImpl, cache });
+            await verifyModelBytes(bytes, asset, deps.subtle ?? globalThis.crypto?.subtle);
+            state.models[row.id] = { row, bytes };
+            model = state.models[row.id];
+        }
 
         progress('photo.mask', 10);
         const segSession = await ensureSession('segmenter', model.bytes, row.id);
@@ -375,8 +385,24 @@ export function createRuntime(scope, deps = {}) {
             progress('render', 100);
         },
 
-        async [IN.PREPARE]() {
+        async [IN.PREPARE](msg) {
             const plan = photoAssetPlan();
+
+            // Existence-only check: lets a fresh page load learn that photo mode
+            // is already cached without reading 90 MB just to prove it.
+            if (msg.cachedOnly) {
+                const cache = await openModelCache(deps.cachesImpl);
+                const allCached = cache && (await Promise.all(plan.map((a) => isCached(a.url, { cache })))).every(Boolean);
+                if (allCached) {
+                    const total = plan.reduce((sum, a) => sum + a.bytes, 0);
+                    log.info('model', 'photo mode already cached');
+                    emit({ type: OUT.MODEL_STATUS, id: 'photo', state: 'ready', loaded: total, total });
+                } else {
+                    emit({ type: OUT.MODEL_STATUS, id: 'photo', state: 'absent' });
+                }
+                return;
+            }
+
             const total = plan.reduce((sum, a) => sum + a.bytes, 0);
             let completed = 0;
             let lastBucket = -1;

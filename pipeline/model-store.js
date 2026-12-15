@@ -186,3 +186,18 @@ export async function verifyModelBytes(bytes, row, subtle) {
     }
     return { verified: true, digest: hex };
 }
+
+
+/**
+ * Is a cached copy present? Existence only — no bytes are read, so this is
+ * cheap enough to call at boot for three files totalling ~90 MB. Actually
+ * reading them to prove presence would allocate 90 MB at startup for no reason.
+ */
+export async function isCached(url, { cache } = {}) {
+    if (!cache || typeof cache.match !== 'function') return false;
+    try {
+        return (await cache.match(url)) != null;
+    } catch {
+        return false;
+    }
+}

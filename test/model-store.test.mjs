@@ -172,3 +172,26 @@ test('verifyModelBytes accepts on length alone when WebCrypto is absent, and say
     assert.equal(result.verified, false);
     assert.equal(result.digest, null);
 });
+
+test('isCached reports presence without reading the body', async () => {
+    const { isCached } = await import('../pipeline/model-store.js');
+    let read = false;
+    const cache = {
+        async match() {
+            return {
+                async arrayBuffer() {
+                    read = true;
+                    return new ArrayBuffer(0);
+                },
+            };
+        },
+    };
+    assert.equal(await isCached('https://x/m.onnx', { cache }), true);
+    assert.equal(read, false, 'presence check must not read the bytes');
+    assert.equal(await isCached('https://x/m.onnx', { cache: { match: async () => undefined } }), false);
+    assert.equal(await isCached('https://x/m.onnx', { cache: null }), false);
+    assert.equal(
+        await isCached('https://x/m.onnx', { cache: { match: async () => { throw new Error('x'); } } }),
+        false
+    );
+});

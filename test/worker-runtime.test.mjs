@@ -617,3 +617,68 @@ test('init honours forceProvider=wasm even when WebGPU is available', async () =
 
     rt.dispose();
 });
+
+function fakeCaches(hitUrls) {
+    const store = new Map();
+    for (const url of hitUrls) store.set(url, new Response(new Uint8Array(1)));
+    return {
+        async open() {
+            return {
+                async match(url) {
+                    return store.get(url);
+                },
+                async put(url, res) {
+                    store.set(url, res);
+                },
+            };
+        },
+    };
+}
+
+test('prepare cachedOnly reports ready when every asset is in the cache', async () => {
+    const { scope, byType } = fakeScope();
+    const assets = [
+        { id: 'wasm', url: 'https://x/a', bytes: 4, sha256: 'a'.repeat(64) },
+        { id: 'segmenter', url: 'https://x/b', bytes: 4, sha256: 'b'.repeat(64), modelId: 'm1', row: { id: 'm1' } },
+    ];
+    const rt = createRuntime(scope, {
+        photoAssets: () => assets,
+        cachesImpl: fakeCaches(['https://x/a', 'https://x/b']),
+    });
+
+    let fetched = 0;
+    rt.deps = { fetchImpl: async () => { fetched++; throw new Error('should not fetch'); } };
+
+    await rt.dispatch({ type: IN.PREPARE, route: 'photo', cachedOnly: true });
+
+    const status = byType(OUT.MODEL_STATUS).at(-1);
+    assert.equal(status.state, 'ready');
+    assert.equal(status.total, 8);
+    assert.equal(status.loaded, 8);
+    assert.equal(fetched, 0, 'cachedOnly must not touch the network');
+    assert.equal(rt.state.models.m1, undefined, 'existence check does not load bytes');
+    assert.deepEqual(byType(OUT.ERROR), []);
+
+    rt.dispose();
+});
+
+test('prepare cachedOnly reports absent when an asset is missing', async () => {
+    const { scope, byType } = fakeScope();
+    const assets = [
+        { id: 'wasm', url: 'https://x/a', bytes: 4, sha256: 'a'.repeat(64) },
+        { id: 'segmenter', url: 'https://x/b', bytes: 4, sha256: 'b'.repeat(64), modelId: 'm1', row: { id: 'm1' } },
+    ];
+    const rt = createRuntime(scope, {
+        photoAssets: () => assets,
+        cachesImpl: fakeCaches(['https://x/a']), // b missing
+    });
+
+    await rt.dispatch({ type: IN.PREPARE, route: 'photo', cachedOnly: true });
+
+    const status = byType(OUT.MODEL_STATUS).at(-1);
+    assert.equal(status.state, 'absent');
+    assert.equal(rt.state.prepared, undefined);
+    assert.deepEqual(byType(OUT.ERROR), []);
+
+    rt.dispose();
+});

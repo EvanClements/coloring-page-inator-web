@@ -107,10 +107,15 @@ export function validateInbound(raw) {
         case IN.EXPORT:
             return { type };
 
-        case IN.PREPARE:
+        case IN.PREPARE: {
             // Only the photo route needs assets; accept it explicitly so a typo
             // is rejected rather than silently preparing the wrong thing.
-            return { type, route: requireEnum(raw.route ?? 'photo', ['photo'], 'route', type) };
+            const route = requireEnum(raw.route ?? 'photo', ['photo'], 'route', type);
+            if (raw.cachedOnly !== undefined && typeof raw.cachedOnly !== 'boolean') {
+                fail('prepare.cachedOnly must be a boolean', type, 'cachedOnly');
+            }
+            return { type, route, cachedOnly: raw.cachedOnly === true };
+        }
 
         case IN.INGEST: {
             const { blob } = raw;

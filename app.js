@@ -313,8 +313,14 @@ function handleModelStatus(msg) {
         state.downloading = false;
         state.modelReady = true;
         el.downloadModel.textContent = 'Model ready';
-        setState('done');
-        requestRender();
+        if (state.route === 'photo') {
+            if (state.hasIngest) requestRender();
+            else setState('idle');
+        }
+    } else if (msg.state === 'absent') {
+        state.downloading = false;
+        state.modelReady = false;
+        syncControls();
     } else if (msg.state === 'error') {
         state.downloading = false;
         el.downloadModel.disabled = false;
@@ -375,6 +381,9 @@ function toggleRoute(route) {
     if (route === 'photo' && !state.modelReady) {
         setState('model-required');
         syncControls();
+        // Re-check the cache: it may have been filled from another tab or
+        // evicted since boot.
+        worker.postMessage({ type: 'prepare', route: 'photo', cachedOnly: true });
         return;
     }
     requestRender();
@@ -545,6 +554,10 @@ function boot() {
     const forceProvider = resolveForceProvider(backendPreference);
     worker.postMessage(forceProvider ? { type: 'init', forceProvider } : { type: 'init' });
     local.info('backend', `backend preference: ${backendPreference}`);
+
+    // Ask whether photo mode is already cached so the UI does not demand a
+    // download that has already happened. Existence check only.
+    worker.postMessage({ type: 'prepare', route: 'photo', cachedOnly: true });
     local.info('lifecycle', 'worker booted');
 }
 
