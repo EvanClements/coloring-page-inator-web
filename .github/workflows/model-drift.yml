@@ -1,0 +1,42 @@
+name: model-drift
+
+# Scheduled check for pinned model revisions drifting upstream (SPEC §5.4).
+# Never bumps the lock and never opens a PR: it opens an issue, and the change
+# is evaluated deliberately in the dev harness.
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check pinned revisions against upstream
+        id: check
+        run: node scripts/check-model-updates.mjs --github-output
+
+      - name: Open an issue on drift
+        if: steps.check.outputs.drifted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          existing=$(gh issue list --label model-drift --state open --json number -q 'length')
+          if [ "$existing" != "0" ]; then
+            echo "an open model-drift issue already exists; not duplicating"
+            exit 0
+          fi
+          gh issue create \
+            --title "Pinned model revision drift detected" \
+            --label model-drift \
+            --body-file drift.md
