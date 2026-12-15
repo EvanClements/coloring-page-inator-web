@@ -61,10 +61,15 @@ test('render fills in route-dependent defaults', () => {
 
     const photo = validateInbound({ type: 'render', route: 'photo' });
     assert.equal(photo.density, PRINT.inkTarget.photo);
+    assert.equal(photo.thickness, PRINT.photoLineWidthPx);
+    assert.equal(flat.mask, false, 'masking is off by default');
+});
 
-    // The two routes must not share an ink target: flat ink *is* the region
-    // boundaries, which occupy far less of the page.
-    assert.notEqual(PRINT.inkTarget.flat, PRINT.inkTarget.photo);
+test('render accepts a boolean mask flag and defaults it off', () => {
+    assert.equal(validateInbound({ type: 'render' }).mask, false);
+    assert.equal(validateInbound({ type: 'render', route: 'photo' }).mask, false);
+    assert.equal(validateInbound({ type: 'render', route: 'photo', mask: true }).mask, true);
+    assert.throws(() => validateInbound({ type: 'render', mask: 'yes' }), /mask must be a boolean/);
 });
 
 test('render honours explicit values and rejects out-of-range ones', () => {
@@ -133,7 +138,7 @@ test('defaultsFor mirrors the print constants', () => {
     });
     assert.deepEqual(defaultsFor('photo'), {
         density: PRINT.inkTarget.photo,
-        thickness: PRINT.lineWidthPx,
+        thickness: PRINT.photoLineWidthPx,
     });
 });
 

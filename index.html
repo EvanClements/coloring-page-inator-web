@@ -38,6 +38,8 @@
     label.slider { display: block; margin: .75rem 0; font-size: .95rem; }
     label.slider .val { font-family: ui-monospace, monospace; color: #333; }
     input[type=range] { width: 100%; height: 44px; margin: 0; }
+    label.check { display: flex; align-items: center; gap: .5rem; min-height: 44px; font-size: .95rem; }
+    label.check input { width: 24px; height: 24px; margin: 0; }
     #status { font-weight: 600; margin: .75rem 0; min-height: 1.4em; }
     #backend { font: 600 .85rem ui-monospace, monospace; padding: .2rem .5rem;
                border-radius: .3rem; background: #eee; }
@@ -91,6 +93,8 @@
 <label class="slider">Line width <span class="val" id="thicknessVal">5 px</span>
     <input type="range" id="thickness" min="3" max="8" step="1" value="5">
 </label>
+<label class="check"><input type="checkbox" id="mask">
+    Remove background (mask the subject) &mdash; photo mode only</label>
 <div class="row">
     <label>Paper
         <select id="paper">

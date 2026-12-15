@@ -46,11 +46,14 @@ export const PRINT = Object.freeze({
      * Ink-coverage targets, not thresholds (SPEC §3.5.2). The flat route is far
      * lower because its ink *is* the region boundaries.
      */
-    inkTarget: Object.freeze({ flat: 0.04, photo: 0.07 }),
-    inkTargetRange: Object.freeze({ flat: [0.015, 0.08], photo: [0.03, 0.15] }),
+    inkTarget: Object.freeze({ flat: 0.04, photo: 0.04 }),
+    inkTargetRange: Object.freeze({ flat: [0.015, 0.08], photo: [0.02, 0.10] }),
 
     /** SPEC §7.2 — 1-1.7 pt at 300 dpi, the conventional coloring-book range. */
     lineWidthPx: 5,
+    /** Photo strokes default thinner than flat: the extraction's lines are
+     *  already 2-3 px wide before weighting. */
+    photoLineWidthPx: 4,
     lineWidthRange: [3, 8],
     hollowThick: false,
 
@@ -61,7 +64,7 @@ export const PRINT = Object.freeze({
 /** SPEC §7.2 — flat route. */
 export const FLAT = Object.freeze({
     maxEdge: 2048,
-    k0: 8,
+    k0: 14,
     kMin: 3,
     subsample: 0.1,
     passes: 3,
@@ -69,7 +72,7 @@ export const FLAT = Object.freeze({
     seed: 0x5eed,
     modeFilter: 3,
     fringeOpenRadius: 1,
-    minRegionFrac: 0.002,
+    minRegionFrac: 0.0002,
 });
 
 /** SPEC §7.2 — photo route. */

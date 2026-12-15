@@ -231,26 +231,30 @@ async function writeStrip(outPath, panels) {
 }
 
 async function renderOurs(route, input) {
-    const wantsMask = route === 'photo-masked' || route === 'photo-unmasked';
-    const segBytes = await readFile(join(ROOT, 'vendor', SEGMENTERS[0].dest));
     const lineBytes = await readFile(join(ROOT, LINE_MODEL.path));
 
     let lineMap;
     if (route === 'flat') {
         lineMap = buildFlatLineMap(input.rgba, input.w, input.h, {});
     } else {
-        const segSession = await ortNode.InferenceSession.create(segBytes);
         const lineSession = await ortNode.InferenceSession.create(lineBytes);
         const ortLike = { Tensor: ortNode.Tensor };
-        const seg = await runSegmentation(
-            ortLike,
-            segSession,
-            input.rgba,
-            input.w,
-            input.h,
-            SEGMENTERS[0]
-        );
-        const mask = route === 'photo-masked' ? seg.mask : null;
+        let mask = null;
+        let maskEdge = 0;
+        if (route === 'photo-masked') {
+            const segBytes = await readFile(join(ROOT, 'vendor', SEGMENTERS[0].dest));
+            const segSession = await ortNode.InferenceSession.create(segBytes);
+            const seg = await runSegmentation(
+                ortLike,
+                segSession,
+                input.rgba,
+                input.w,
+                input.h,
+                SEGMENTERS[0]
+            );
+            mask = seg.mask;
+            maskEdge = seg.edge;
+        }
         const lines = await runLineExtraction(
             ortLike,
             lineSession,
@@ -258,7 +262,7 @@ async function renderOurs(route, input) {
             input.w,
             input.h,
             mask,
-            seg.edge
+            maskEdge
         );
         lineMap = lines;
     }
@@ -270,7 +274,7 @@ async function renderOurs(route, input) {
         srcH: lineMap.h,
         paper: 'letter',
         density,
-        thickness: PRINT.lineWidthPx,
+        thickness: route === 'flat' ? PRINT.lineWidthPx : PRINT.photoLineWidthPx,
     });
     return printed;
 }

@@ -39,6 +39,7 @@ const el = {
     densityVal: document.getElementById('densityVal'),
     thickness: document.getElementById('thickness'),
     thicknessVal: document.getElementById('thicknessVal'),
+    mask: document.getElementById('mask'),
     paper: document.getElementById('paper'),
     orientationNote: document.getElementById('orientationNote'),
 };
@@ -166,6 +167,7 @@ function syncControls() {
     el.density.disabled = busy || !hasIngest;
     el.thickness.disabled = busy || !hasIngest;
     el.paper.disabled = busy || !hasIngest;
+    el.mask.disabled = busy || !hasIngest || route !== 'photo';
     el.save.disabled = !state.lastResult || busy;
 }
 
@@ -213,6 +215,7 @@ function requestRender() {
         paper: el.paper.value,
         density: Number(el.density.value) / 100,
         thickness: Number(el.thickness.value),
+        mask: el.mask.checked,
         previewW: boxW,
         previewH: boxH,
     });
@@ -374,8 +377,9 @@ function requestModelDownload() {
 function toggleRoute(route) {
     if (state.route === route) return;
     state.route = route;
-    // Give the new route its own density default, and its own slider bounds.
+    // Give the new route its own density and width defaults and bounds.
     el.density.value = String(PRINT.inkTarget[route] * 100);
+    el.thickness.value = String(route === 'photo' ? PRINT.photoLineWidthPx : PRINT.lineWidthPx);
     syncControls();
     syncLabels();
     if (route === 'photo' && !state.modelReady) {
@@ -579,8 +583,10 @@ el.thickness.addEventListener('input', () => {
     syncLabels();
     scheduleRender();
 });
+el.mask.addEventListener('change', scheduleRender);
 
 el.density.value = String(PRINT.inkTarget.flat * 100);
+el.thickness.value = String(PRINT.lineWidthPx);
 syncControls();
 syncLabels();
 syncControls();

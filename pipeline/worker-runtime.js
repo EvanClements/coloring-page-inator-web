@@ -38,6 +38,7 @@ export function createRuntime(scope, deps = {}) {
         ingest: null,
         // route -> { data: Float32Array, w, h }
         lineMaps: { flat: null, photo: null },
+        photoMask: null,
         ort: null,
         models: {},
         sessions: {},
@@ -93,42 +94,53 @@ export function createRuntime(scope, deps = {}) {
     }
 
     /** Stage 3: segmentation -> composite -> line extraction. */
-    async function buildPhotoLineMap() {
+    async function buildPhotoLineMap(useMask = false) {
         if (!state.ingest) throw new Error('no ingested image to render');
         if (!state.ort) throw new Error('onnxruntime-web is not available; the photo route is disabled');
-        const row = getSegmenter(DEFAULT_SEGMENTER_ID);
-        let model = state.models[row.id];
-        if (!model) {
-            // The UI may have learned from the cache check that the model is
-            // present without the Worker having read it yet. Load it now: this
-            // is a cache hit and costs no network.
-            const asset = photoAssetPlan().find((a) => a.modelId === row.id);
-            const cache = await openModelCache(deps.cachesImpl);
-            const bytes = await loadModelBytes(asset.url, { fetchImpl: deps.fetchImpl, cache });
-            await verifyModelBytes(bytes, asset, deps.subtle ?? globalThis.crypto?.subtle);
-            state.models[row.id] = { row, bytes };
-            model = state.models[row.id];
-        }
 
-        progress('photo.mask', 10);
-        const segSession = await ensureSession('segmenter', model.bytes, row.id);
-        const segmentation = await runSegmentation(
-            state.ort,
-            segSession,
-            state.ingest.rgba,
-            state.ingest.w,
-            state.ingest.h,
-            row
-        );
+        let mask = null;
+        let maskEdge = 0;
 
-        if (segmentation.guard.usable) {
-            log.info('stage', `mask ok (${segmentation.edge}px)`);
-        } else {
-            log.warn(
-                'stage',
-                `mask unusable (${segmentation.guard.reason}); continuing without masking`
+        if (useMask) {
+            const row = getSegmenter(DEFAULT_SEGMENTER_ID);
+            let model = state.models[row.id];
+            if (!model) {
+                // The UI may have learned from the cache check that the model is
+                // present without the Worker having read it yet. Load it now: this
+                // is a cache hit and costs no network.
+                const asset = photoAssetPlan().find((a) => a.modelId === row.id);
+                const cache = await openModelCache(deps.cachesImpl);
+                const bytes = await loadModelBytes(asset.url, { fetchImpl: deps.fetchImpl, cache });
+                await verifyModelBytes(bytes, asset, deps.subtle ?? globalThis.crypto?.subtle);
+                state.models[row.id] = { row, bytes };
+                model = state.models[row.id];
+            }
+
+            progress('photo.mask', 10);
+            const segSession = await ensureSession('segmenter', model.bytes, row.id);
+            const segmentation = await runSegmentation(
+                state.ort,
+                segSession,
+                state.ingest.rgba,
+                state.ingest.w,
+                state.ingest.h,
+                row
             );
+
+            if (segmentation.guard.usable) {
+                log.info('stage', `mask ok (${segmentation.edge}px)`);
+                mask = segmentation.mask;
+                maskEdge = segmentation.edge;
+            } else {
+                log.warn(
+                    'stage',
+                    `mask unusable (${segmentation.guard.reason}); continuing without masking`
+                );
+            }
+        } else {
+            log.info('stage', 'photo route: full frame (masking off)');
         }
+
         progress('photo.lines', 55);
 
         let lineBytes = state.models[LINE_MODEL.id]?.bytes;
@@ -153,17 +165,12 @@ export function createRuntime(scope, deps = {}) {
             state.ingest.rgba,
             state.ingest.w,
             state.ingest.h,
-            segmentation.mask,
-            segmentation.edge
+            mask,
+            maskEdge
         );
 
         state.lineMaps.photo = { data: lines.data, w: lines.w, h: lines.h };
-
-        // The RGBA is 12.6 MB at 2048x1536 and is not needed again: both routes
-        // now have a cached line map, and re-renders with different settings
-        // reuse it. Dropping it here lowers the peak exactly when Stage 5
-        // allocates its ~85 MB of page buffers.
-        if (state.ingest) state.ingest.rgba = null;
+        state.photoMask = useMask;
         log.info(
             'stage',
             `photo line map ${lines.w}x${lines.h}${lines.inverted ? ' (polarity inverted)' : ''}`
@@ -288,8 +295,8 @@ export function createRuntime(scope, deps = {}) {
         },
 
         async [IN.RENDER](msg) {
-            if (msg.route === 'photo' && !state.lineMaps.photo) {
-                await buildPhotoLineMap();
+            if (msg.route === 'photo' && (!state.lineMaps.photo || state.photoMask !== msg.mask)) {
+                await buildPhotoLineMap(msg.mask);
             }
             const entry = state.lineMaps[msg.route];
 

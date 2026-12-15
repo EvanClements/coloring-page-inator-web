@@ -148,7 +148,9 @@ Both routes write to the same `lineMap` slot; selecting a route is selecting whi
 
 #### 3.3.1 Segmentation
 
-Model: `onnx-community/ormbg-ONNX`, `onnx/model_uint8.onnx` (Apache-2.0, DIS/IS-Net architecture, 44,315,205 bytes). See §4 and §5.
+**Masking is optional and OFF by default.** Reference outputs (Nano Banana) draw the whole scene — background included; masking removes the backdrop and scored much worse against them (hockey-player expected→ours chamfer 98.8 masked vs 8.9 unmasked). `render.mask` enables it explicitly.
+
+Model (used only when masking is on): `onnx-community/ormbg-ONNX`, `onnx/model_uint8.onnx` (Apache-2.0, DIS/IS-Net architecture, 44,315,205 bytes). See §4 and §5.
 
 Input construction:
 
@@ -400,7 +402,7 @@ All magic numbers live here and nowhere else.
 | Constant | Value |
 | :--- | ---: |
 | `MATTE_BILATERAL` | on, `r = 3` |
-| `K_0` | 8 |
+| `K_0` | 14 |
 | `K_MIN` | 3 |
 | `SUBSAMPLE` | 1/10 |
 | `KMEANS_PASSES` | 3 |
@@ -408,10 +410,11 @@ All magic numbers live here and nowhere else.
 | `KMEANS_SEED` | fixed |
 | `MODE_FILTER` | 3×3 |
 | `FRINGE_OPEN_R` | 1 |
-| `MIN_REGION_FRAC` | 0.002 |
-| `INK_TARGET_PHOTO` | 0.07 (0.03–0.15) |
+| `MIN_REGION_FRAC` | 0.0002 |
+| `INK_TARGET_PHOTO` | 0.04 (0.02–0.10) |
 | `INK_TARGET_FLAT` | 0.04 (0.015–0.08) |
-| `LINE_WIDTH_PX` | 5 (3–8) |
+| `LINE_WIDTH_PX` | 5 (3–8), flat default |
+| `PHOTO_LINE_WIDTH_PX` | 4 (3–8) |
 | `HOLLOW_THICK` | off |
 | `PINHOLE_AREA_PX` | 140 |
 | `SPECK_AREA_PX` | `LINE_WIDTH_PX²` |
@@ -602,7 +605,7 @@ Deliberately basic HTML and CSS. System font, one column, `max-width` around 900
 3. **Status line** — current state, plus a progress bar during work.
 4. **Result canvas** — the preview, fit to width; pinch-zoom to 1:1.
 5. **Route control** — segmented: `Flat` | `Photo`. Flat is available immediately; if the photo model is absent, `Photo` is labelled with its download cost and requires a confirming tap.
-6. **Sliders** — *Line density* (ink-coverage target, per-route default) and *Line width* (3–8 px). Both re-run Stage 5 only, from retained buffers; neither re-runs a model.
+6. **Sliders** — *Line density* (ink-coverage target, per-route default) and *Line width* (3–8 px). Both re-run Stage 5 only, from retained buffers; neither re-runs a model. An optional **Remove background (mask)** checkbox is photo-only and off by default; toggling it re-runs Stage 3.
 7. **Paper** — `Letter` | `A4`. Orientation follows the source automatically and is displayed, not chosen.
 8. **Actions** — *Save / Share* (primary), *Copy diagnostics* (secondary, always present).
 

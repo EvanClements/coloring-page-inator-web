@@ -150,13 +150,23 @@ export function validateInbound(raw) {
                 fail('previewW and previewH must be supplied together', type, 'previewW');
             }
 
+            if (raw.mask !== undefined && typeof raw.mask !== 'boolean') {
+                fail('render.mask must be a boolean', type, 'mask');
+            }
+
+            const defaultThickness = route === 'photo' ? PRINT.photoLineWidthPx : PRINT.lineWidthPx;
+
             return {
                 type,
                 route,
                 paper,
                 orientation,
                 density: density ?? PRINT.inkTarget[route],
-                thickness: thickness ?? PRINT.lineWidthPx,
+                thickness: thickness ?? defaultThickness,
+                // Masking is OPTIONAL and off by default. Reference outputs
+                // (Nano Banana) draw the whole scene; masking removes the
+                // background and scored much worse against them.
+                mask: raw.mask === true,
                 previewW,
                 previewH,
             };
@@ -197,6 +207,6 @@ export function validateInbound(raw) {
 export function defaultsFor(route) {
     return {
         density: PRINT.inkTarget[route],
-        thickness: PRINT.lineWidthPx,
+        thickness: route === 'photo' ? PRINT.photoLineWidthPx : PRINT.lineWidthPx,
     };
 }
