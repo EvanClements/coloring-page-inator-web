@@ -155,10 +155,12 @@ test('a second ingest discards the previous line maps', async () => {
 
     await rt.dispatch({ type: IN.INGEST, blob: { size: 1000 } });
 
-    // The old map is gone and replaced by the fresh flat route output.
+    // The old map is gone and replaced by the fresh flat route output. Small
+    // sources are upscaled to FLAT.minLongEdge (1024) before quantising, so
+    // 800x600 becomes 1024x768.
     assert.equal(rt.state.selected, null);
-    assert.equal(rt.state.lineMaps.flat.w, 800);
-    assert.equal(rt.state.lineMaps.flat.h, 600);
+    assert.equal(rt.state.lineMaps.flat.w, 1024);
+    assert.equal(rt.state.lineMaps.flat.h, 768);
 
     // NB: assert on scalar properties, never on the whole typed array --
     // failure formatting inspects the value, and a 480k-element Float32Array
@@ -490,10 +492,11 @@ test('ingest computes the flat line map', async () => {
 
     const map = rt.state.lineMaps.flat;
     assert.ok(map, 'the flat route must be populated by ingest');
-    assert.equal(map.w, 400);
-    assert.equal(map.h, 300);
+    // 400x300 is upscaled to the 1024 long edge before quantising.
+    assert.equal(map.w, 1024);
+    assert.equal(map.h, 768);
     assert.ok(map.data instanceof Float32Array);
-    assert.equal(map.data.length, 400 * 300);
+    assert.equal(map.data.length, 1024 * 768);
 
     const line = byType(OUT.LOG).find((m) => /flat line map/.test(m.message));
     assert.ok(line, 'the flat route should log its cluster count');

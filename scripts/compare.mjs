@@ -24,12 +24,12 @@ import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildFlatLineMap } from '../pipeline/stage4-flat.js';
+import { buildFlatLineMap, upscaleRGBA } from '../pipeline/stage4-flat.js';
 import { runSegmentation, runLineExtraction } from '../pipeline/stage3-photo.js';
 import { rasterizePrint, computeLayout } from '../pipeline/stage5-print.js';
 import { edt } from '../pipeline/edt.js';
 import { SEGMENTERS, LINE_MODEL } from '../pipeline/segmenters.js';
-import { PRINT } from '../pipeline/constants.js';
+import { PRINT, FLAT } from '../pipeline/constants.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const IMAGES = join(ROOT, 'test-images');
@@ -235,7 +235,8 @@ async function renderOurs(route, input) {
 
     let lineMap;
     if (route === 'flat') {
-        lineMap = buildFlatLineMap(input.rgba, input.w, input.h, {});
+        const src = upscaleRGBA(input.rgba, input.w, input.h, FLAT.minLongEdge);
+        lineMap = buildFlatLineMap(src.rgba, src.w, src.h, {});
     } else {
         const lineSession = await ortNode.InferenceSession.create(lineBytes);
         const ortLike = { Tensor: ortNode.Tensor };

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+    upscaleRGBA,
     mulberry32,
     kmeansFlat,
     modeFilter,
@@ -287,4 +288,28 @@ test('buildFlatLineMap rejects inputs whose length disagrees with w and h', () =
     assert.equal(planes.L.length, 16);
     const lab = srgb8ToOklab(255, 255, 255);
     assert.ok(lab[0] > 0.99);
+});
+
+test('upscaleRGBA upscales small sources to the min long edge and preserves aspect', () => {
+    const w = 100;
+    const h = 50;
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+        rgba[i * 4] = 10;
+        rgba[i * 4 + 1] = 200;
+        rgba[i * 4 + 2] = 30;
+        rgba[i * 4 + 3] = 255;
+    }
+    const up = upscaleRGBA(rgba, w, h, 1024);
+    assert.equal(Math.max(up.w, up.h), 1024);
+    assert.ok(Math.abs(up.w / up.h - w / h) < 0.01);
+    // Constant-colour input stays constant through bilinear interpolation.
+    const o = (50 * up.w + 50) * 4;
+    assert.equal(up.rgba[o], 10);
+    assert.equal(up.rgba[o + 1], 200);
+    assert.equal(up.rgba[o + 2], 30);
+
+    const same = upscaleRGBA(rgba, 2048, 1024, 1024);
+    assert.equal(same.w, 2048, 'large sources must not be touched');
+    assert.equal(same.rgba, rgba);
 });

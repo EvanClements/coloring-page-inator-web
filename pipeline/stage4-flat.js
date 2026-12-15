@@ -284,6 +284,52 @@ export function kmeansFlat(planes, w, h, options = {}) {
 }
 
 /**
+ * Bilinear upscale so the long edge reaches at least `minLongEdge`. Never
+ * downscales, returns the input untouched when already large enough.
+ *
+ * Small sources are upscaled before quantising because the flat route's 3×3
+ * morphology (open, mode filter) erases features only a few pixels wide; a
+ * 480×675 jersey lost every stripe at native size.
+ */
+export function upscaleRGBA(rgba, w, h, minLongEdge) {
+    const long = Math.max(w, h);
+    if (long >= minLongEdge) return { rgba, w, h };
+
+    const scale = minLongEdge / long;
+    const nw = Math.max(1, Math.round(w * scale));
+    const nh = Math.max(1, Math.round(h * scale));
+    const out = new Uint8ClampedArray(nw * nh * 4);
+
+    for (let y = 0; y < nh; y++) {
+        let fy = ((y + 0.5) * h) / nh - 0.5;
+        if (fy < 0) fy = 0;
+        else if (fy > h - 1) fy = h - 1;
+        const y0 = Math.floor(fy);
+        const y1 = Math.min(y0 + 1, h - 1);
+        const wy = fy - y0;
+        for (let x = 0; x < nw; x++) {
+            let fx = ((x + 0.5) * w) / nw - 0.5;
+            if (fx < 0) fx = 0;
+            else if (fx > w - 1) fx = w - 1;
+            const x0 = Math.floor(fx);
+            const x1 = Math.min(x0 + 1, w - 1);
+            const wx = fx - x0;
+            const i00 = (y0 * w + x0) * 4;
+            const i10 = (y0 * w + x1) * 4;
+            const i01 = (y1 * w + x0) * 4;
+            const i11 = (y1 * w + x1) * 4;
+            const o = (y * nw + x) * 4;
+            for (let c = 0; c < 4; c++) {
+                const top = rgba[i00 + c] * (1 - wx) + rgba[i10 + c] * wx;
+                const bot = rgba[i01 + c] * (1 - wx) + rgba[i11 + c] * wx;
+                out[o + c] = top * (1 - wy) + bot * wy;
+            }
+        }
+    }
+    return { rgba: out, w: nw, h: nh };
+}
+
+/**
  * 3×3 mode filter. Tie-break: prefer the centre pixel's own label, else the
  * lowest index — both deterministic, so the same input always filters the same
  * way.

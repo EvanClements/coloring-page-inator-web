@@ -64,6 +64,14 @@ export const PRINT = Object.freeze({
 /** SPEC §7.2 — flat route. */
 export const FLAT = Object.freeze({
     maxEdge: 2048,
+    /**
+     * Small sources are upscaled to at least this long edge before quantising.
+     * Morphological open / mode filter are 3x3 and erase structures only a few
+     * pixels wide; at 480x675 the jersey stripes did not survive. Chosen from
+     * the reference harness: 480x675 -> 1024 long edge improved expected->ours
+     * chamfer on hockey_jerseys from 3.7 to 2.0.
+     */
+    minLongEdge: 1024,
     k0: 14,
     kMin: 3,
     subsample: 0.1,
@@ -79,6 +87,16 @@ export const FLAT = Object.freeze({
 export const PHOTO = Object.freeze({
     segEdge: 1024,
     lineEdge: 1024,
+    /**
+     * Local contrast normalisation of the line map before the coverage
+     * threshold. Faint background responses (crowd, floor grain, distant
+     * mountains) are 5-10x weaker than foreground lines, so a global threshold
+     * drops them. Dividing inkness by its local mean (radius = 2% of the long
+     * edge) lifts them back. Measured on the reference set: average chamfer sum
+     * 11.2 -> 8.2 across the four photo pairs.
+     */
+    localNormRadiusFrac: 0.02,
+    localNormEps: 0.02,
     matteBilateral: true,
     matteBilateralRadius: 3,
     /** Dimensions are rounded up to this multiple; the model needs no square pad. */

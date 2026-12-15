@@ -187,14 +187,15 @@ Model: Informative Drawings (MIT), `line-drawings.onnx`, `sha256 1fef40b8f7126d8
 The output ends in a sigmoid, so values are in `[0, 1]` — **v2.3's "threshold at 128" was applied to a `[0,1]` map and was therefore a latent total-failure bug.** The fix:
 
 1. Map to `[0, 255]` by a fixed `× 255` (no per-image min-max, no contrast stretch).
-2. Determine polarity by comparing mean luminance of the border ring against the overall mean; invert if the border is darker than the interior. Emit a log line stating which polarity was chosen, every run.
+2. Determine polarity by comparing the **overall mean against 0.5**: a line drawing is overwhelmingly paper, so a field that is mostly dark has the wrong polarity. (The earlier border-ring heuristic inverted the whole image whenever content touched the border — a cat meme with text across the top edge came out 63% ink.)
 3. Emit `lineMap` in canonical form: 255 = paper, 0 = ink.
+4. **Local contrast normalisation**: `ink' = min(1, ink / (localMean + eps))` with `localMean` a box blur of radius 2% of the long edge, `eps = 0.02`. Faint background responses are 5–10× weaker than foreground lines, so a global threshold drops them; dividing by the local mean lifts them. Measured on the reference set: average chamfer sum 11.2 → 8.2.
 
 Note: because Stage 5 uses an **ink-coverage target** (§3.5.2) rather than a fixed threshold, any monotone rescaling of the values is mathematically irrelevant to the result. The normalisation above exists for storage uniformity, polarity decisions, and debug legibility — not because the threshold depends on it. This is a deliberate robustness property: the class of bug in item 1 above becomes harmless.
 
 ### 3.4 Stage 4 — Flat line map
 
-Runs at `FLAT_MAX_EDGE` (2048), which is materially higher than the photo route because the whole path is pure JavaScript and the input class (logos, wordmarks) is the one that needs resolution.
+Runs at `FLAT_MAX_EDGE` (2048), which is materially higher than the photo route because the whole path is pure JavaScript and the input class (logos, wordmarks) is the one that needs resolution. Sources below `FLAT_MIN_LONG_EDGE` (1024) are **bilinearly upscaled** first: the 3×3 morphology (open, mode filter) erases thin stripe/wordmark features that are only a few pixels wide.
 
 1. **Colour space.** sRGB → linear via a 256-entry LUT, then linear RGB → OKLab. Stored as three `Float32Array`s at full resolution for the labelling pass; freed immediately after.
 2. **K-means++ with adaptive K.**
@@ -396,12 +397,15 @@ All magic numbers live here and nowhere else.
 | `FLAT_MAX_EDGE` | 2048 px | 2560 is a documented knob; see §7.3 |
 | `PHOTO_SEG_EDGE` | 1024 px | fixed by the model |
 | `PHOTO_LINE_EDGE` | 1024 px | v1 value; a parameter, not a constant in effect |
+| `PHOTO_LOCAL_NORM_RADIUS_FRAC` | 0.02 |
+| `PHOTO_LOCAL_NORM_EPS` | 0.02 |
 
 ### 7.2 Stage parameters
 
 | Constant | Value |
 | :--- | ---: |
 | `MATTE_BILATERAL` | on, `r = 3` |
+| `FLAT_MIN_LONG_EDGE` | 1024 px |
 | `K_0` | 14 |
 | `K_MIN` | 3 |
 | `SUBSAMPLE` | 1/10 |

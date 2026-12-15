@@ -13,6 +13,8 @@ import {
     polarityInverted,
     runSegmentation,
     runLineExtraction,
+    normalizeLocalContrast,
+    boxBlurField,
     GUARD_REASONS,
 } from '../pipeline/stage3-photo.js';
 import { PHOTO } from '../pipeline/constants.js';
@@ -261,4 +263,36 @@ test('resampleToCHW pads with white rather than stretching the content', () => {
     assert.equal(chw[0], 0, 'content stays black');
     assert.equal(chw[6 * 8 + 6], 1, 'padding is white paper');
     assert.equal(chw[2 * n + 6 * 8 + 6], 1, 'white in every channel');
+});
+
+test('normalizeLocalContrast boosts faint regions relative to strong ones', () => {
+    // 64x64: left half has a strong dark line, right half a faint one.
+    const w = 64;
+    const h = 64;
+    const field = new Float32Array(w * h).fill(255);
+    for (let y = 0; y < h; y++) {
+        field[y * w + 10] = 20; // strong ink
+        field[y * w + 50] = 200; // faint ink
+    }
+    const out = normalizeLocalContrast(field, w, h, { radiusFrac: 0.1, eps: 0.01 });
+    assert.equal(out.length, field.length);
+    // The faint line becomes much darker (closer to ink = 0) while paper stays paper.
+    assert.ok(out[0 * w + 50] < field[0 * w + 2], 'faint line should be lifted');
+    assert.ok(out[2 * w + 2] > 200, 'plain paper should stay light');
+    for (const v of out) assert.ok(v >= 0 && v <= 255);
+});
+
+test('normalizeLocalContrast is a no-op on an all-paper field', () => {
+    const w = 16;
+    const h = 16;
+    const out = normalizeLocalContrast(new Float32Array(w * h).fill(255), w, h, { radiusFrac: 0.1 });
+    for (const v of out) assert.equal(v, 255, 'no ink means no change');
+});
+
+test('boxBlurField preserves a constant field', () => {
+    const w = 8;
+    const h = 8;
+    const src = new Float32Array(w * h).fill(7);
+    const out = boxBlurField(src, w, h, 2);
+    for (const v of out) assert.ok(Math.abs(v - 7) < 1e-5);
 });

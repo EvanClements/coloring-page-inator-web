@@ -15,13 +15,13 @@ import { createLog, installGlobalCapture, guard } from './diagnostics.js';
 import { probeBackend, describeBackend } from './backend.js';
 import { ingestBlob } from './stage1-ingest.js';
 import { rasterizePrint } from './stage5-print.js';
-import { buildFlatLineMap } from './stage4-flat.js';
+import { buildFlatLineMap, upscaleRGBA } from './stage4-flat.js';
 import { configureOrt, providerList, describeOrt, ORT_WASM_FILE, ORT_WASM_BYTES, ORT_WASM_SHA256 } from './ort-env.js';
 import { runSegmentation, runLineExtraction } from './stage3-photo.js';
 import { getSegmenter, modelUrl, LINE_MODEL, DEFAULT_SEGMENTER_ID } from './segmenters.js';
 import { loadModelBytes, openModelCache, verifyModelBytes, isCached } from './model-store.js';
 import { areaAveragePreview, fitPreviewSize, encodePng1Bit } from './stage6-export.js';
-import { DIAGNOSTICS, PRINT } from './constants.js';
+import { DIAGNOSTICS, PRINT, FLAT } from './constants.js';
 import { IN, OUT, ProtocolError, validateInbound } from './protocol.js';
 
 /**
@@ -287,7 +287,17 @@ export function createRuntime(scope, deps = {}) {
             // pure JavaScript, so there is no reason to gate it, and it is the
             // route that works with no model downloaded at all.
             progress('flat', 40);
-            const flat = buildFlatLineMap(result.rgba, result.w, result.h, { logger: log });
+            // Small sources are upscaled before quantising: the route's 3x3
+            // morphology erases stripes/wordmarks that are only a few pixels
+            // wide (SPEC §3.4).
+            const flatSource = upscaleRGBA(result.rgba, result.w, result.h, FLAT.minLongEdge);
+            if (flatSource.w !== result.w) {
+                log.info(
+                    'stage',
+                    `flat route upscaled ${result.w}x${result.h} -> ${flatSource.w}x${flatSource.h}`
+                );
+            }
+            const flat = buildFlatLineMap(flatSource.rgba, flatSource.w, flatSource.h, { logger: log });
             state.lineMaps.flat = { data: flat.data, w: flat.w, h: flat.h };
             log.info('stage', `flat line map: k=${flat.k} ${flat.w}x${flat.h}`);
 

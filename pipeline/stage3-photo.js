@@ -252,6 +252,63 @@ export function polarityInverted(field, w, h) {
     return total / (w * h) < 0.5;
 }
 
+// ------------------------------------------------- local contrast normalisation
+
+/** Separable box blur with edge clamping (integral-free running sum). */
+export function boxBlurField(src, w, h, radius) {
+    const r = Math.max(1, radius | 0);
+    const tmp = new Float32Array(w * h);
+    const out = new Float32Array(w * h);
+    const norm = 1 / (2 * r + 1);
+
+    for (let y = 0; y < h; y++) {
+        const row = y * w;
+        let sum = 0;
+        for (let x = -r; x <= r; x++) sum += src[row + Math.min(w - 1, Math.max(0, x))];
+        for (let x = 0; x < w; x++) {
+            tmp[row + x] = sum * norm;
+            sum += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
+        }
+    }
+
+    for (let x = 0; x < w; x++) {
+        let sum = 0;
+        for (let y = -r; y <= r; y++) sum += tmp[Math.min(h - 1, Math.max(0, y)) * w + x];
+        for (let y = 0; y < h; y++) {
+            out[y * w + x] = sum * norm;
+            sum += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+        }
+    }
+    return out;
+}
+
+/**
+ * Local contrast normalisation of a canonical line map (0 = ink, 255 = paper).
+ *
+ * inkness = (255 - v) / 255; inkness' = min(1, inkness / (localMean + eps)).
+ * Faint background detail is lifted relative to the global average, so the
+ * global coverage threshold keeps it instead of spending the ink budget only on
+ * the strong foreground.
+ */
+export function normalizeLocalContrast(lineMap, w, h, {
+    radiusFrac = PHOTO.localNormRadiusFrac,
+    eps = PHOTO.localNormEps,
+} = {}) {
+    const n = w * h;
+    const ink = new Float32Array(n);
+    for (let i = 0; i < n; i++) ink[i] = (255 - lineMap[i]) / 255;
+
+    const radius = Math.max(1, Math.round(radiusFrac * Math.max(w, h)));
+    const local = boxBlurField(ink, w, h, radius);
+
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+        const boosted = Math.min(1, ink[i] / (local[i] + eps));
+        out[i] = 255 - boosted * 255;
+    }
+    return out;
+}
+
 // ------------------------------------------------------------ model runners
 
 /**
@@ -318,5 +375,6 @@ export async function runLineExtraction(ort, session, rgba, w, h, mask, maskEdge
         lineMap[i] = v * 255;
     }
 
-    return { data: lineMap, w: dw, h: dh, inverted, appliedSigmoid: activated.appliedSigmoid };
+    const normalized = normalizeLocalContrast(lineMap, dw, dh);
+    return { data: normalized, w: dw, h: dh, inverted, appliedSigmoid: activated.appliedSigmoid };
 }
